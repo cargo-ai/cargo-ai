@@ -7,7 +7,8 @@ mod prune;
 use crate::agent_builder::build_target::{BuildTarget, CargoCompileProfile};
 use key::{resolve_template_cache_key, TemplateCacheKey};
 use sha2::{Digest, Sha256};
-use std::path::{Path, PathBuf};
+use std::ffi::OsString;
+use std::path::{Component, Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WarmedTemplate {
@@ -51,7 +52,7 @@ where
     H: FnOnce(&Path, &BuildTarget, CargoCompileProfile) -> Result<(), String>,
 {
     let key = resolve_template_cache_key(build_target, profile)?;
-    let path = template_workspace_path_at(root, &key, windows);
+    let path = template_workspace_path_at(root, &key, windows)?;
     if windows {
         prune::validate_windows_workspace_path(root, &path)
             .map_err(|error| format!("Unsafe template cache path '{}': {error}", path.display()))?;
@@ -87,21 +88,47 @@ fn windows_group_key(key: &TemplateCacheKey) -> String {
     format!("{:x}", digest.finalize())
 }
 
-fn template_workspace_path_at(root: &Path, key: &TemplateCacheKey, windows: bool) -> PathBuf {
-    if windows {
-        return root
-            .join("w")
-            .join(windows_group_key(key))
+fn template_workspace_path_at(
+    root: &Path,
+    key: &TemplateCacheKey,
+    windows: bool,
+) -> Result<PathBuf, String> {
+    if !windows {
+        return Ok(root
+            .join(&key.binary_sha256)
+            .join(&key.rustc_version)
             .join(&key.target_triple)
-            .join(match key.compile_profile {
-                CargoCompileProfile::Release => "r",
-                CargoCompileProfile::Dev => "d",
-            });
+            .join(key.compile_profile.name()));
     }
-    root.join(&key.binary_sha256)
-        .join(&key.rustc_version)
-        .join(&key.target_triple)
-        .join(key.compile_profile.name())
+
+    let group = root.join("w").join(windows_group_key(key));
+    let target = if key.target_triple == "x86_64-pc-windows-msvc" {
+        // An explicit Cargo target also appears in the linker's output path.
+        group.join("x")
+    } else {
+        let original = group.join(&key.target_triple);
+        let relative = original.strip_prefix(&group).map_err(|_| {
+            format!(
+                "Template cache target '{}' escapes its group",
+                key.target_triple
+            )
+        })?;
+        let mut components = relative.components();
+        let Some(Component::Normal(first)) = components.next() else {
+            return Err(format!(
+                "Invalid template cache target '{}'",
+                key.target_triple
+            ));
+        };
+        // Keep custom targets, including one named x, separate from the native cache.
+        let mut first_directory = OsString::from("t-");
+        first_directory.push(first);
+        group.join(first_directory).join(components.as_path())
+    };
+    Ok(target.join(match key.compile_profile {
+        CargoCompileProfile::Release => "r",
+        CargoCompileProfile::Dev => "d",
+    }))
 }
 
 fn prune_stale_parents(root: &Path, key: &TemplateCacheKey, windows: bool) -> usize {
@@ -134,7 +161,7 @@ mod tests {
         };
 
         let root = PathBuf::from("templates");
-        let path = template_workspace_path_at(&root, &key, false);
+        let path = template_workspace_path_at(&root, &key, false).unwrap();
         let suffix = PathBuf::from("abc123")
             .join("rustc-1.90.0")
             .join("aarch64-apple-darwin")
@@ -145,8 +172,9 @@ mod tests {
             compile_profile: CargoCompileProfile::Dev,
             ..key
         };
-        assert_ne!(path, template_workspace_path_at(&root, &dev_key, false));
-        assert!(template_workspace_path_at(&root, &dev_key, false).ends_with("dev"));
+        let dev_path = template_workspace_path_at(&root, &dev_key, false).unwrap();
+        assert_ne!(path, dev_path);
+        assert!(dev_path.ends_with("dev"));
     }
 
     #[test]
@@ -163,31 +191,35 @@ mod tests {
         assert!(group
             .bytes()
             .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()));
-        let path = template_workspace_path_at(&root, &key, true);
-        assert_eq!(
-            path,
-            root.join("w")
-                .join(&group)
-                .join(&key.target_triple)
-                .join("r")
-        );
+        let path = template_workspace_path_at(&root, &key, true).unwrap();
+        assert_eq!(path, root.join("w").join(&group).join("x/r"));
         let mut changed = key.clone();
         changed.binary_sha256.replace_range(63.., "b");
         assert_ne!(group, windows_group_key(&changed));
-        assert_ne!(path, template_workspace_path_at(&root, &changed, true));
+        assert_ne!(
+            path,
+            template_workspace_path_at(&root, &changed, true).unwrap()
+        );
         changed = key.clone();
         changed.rustc_version.push_str("-other");
         assert_ne!(group, windows_group_key(&changed));
-        assert_ne!(path, template_workspace_path_at(&root, &changed, true));
+        assert_ne!(
+            path,
+            template_workspace_path_at(&root, &changed, true).unwrap()
+        );
         changed = key.clone();
         changed.target_triple = "aarch64-pc-windows-msvc".into();
         assert_eq!(group, windows_group_key(&changed));
-        assert_ne!(path, template_workspace_path_at(&root, &changed, true));
+        assert_ne!(
+            path,
+            template_workspace_path_at(&root, &changed, true).unwrap()
+        );
         changed = key.clone();
         changed.compile_profile = CargoCompileProfile::Dev;
         assert_eq!(group, windows_group_key(&changed));
-        assert!(template_workspace_path_at(&root, &changed, true).ends_with("d"));
-        assert_ne!(path, template_workspace_path_at(&root, &changed, true));
+        let dev_path = template_workspace_path_at(&root, &changed, true).unwrap();
+        assert!(dev_path.ends_with("x/d"));
+        assert_ne!(path, dev_path);
         let mut left = key.clone();
         left.binary_sha256 = "ab".into();
         left.rustc_version = "c".into();
@@ -198,6 +230,47 @@ mod tests {
     }
 
     #[test]
+    fn windows_target_directories_preserve_custom_names_and_confinement() {
+        let root = std::env::temp_dir().join(format!("cache-targets-{}", uuid::Uuid::new_v4()));
+        let mut key = TemplateCacheKey {
+            binary_sha256: "a".repeat(64),
+            rustc_version: "rustc-1.100.0".into(),
+            target_triple: String::new(),
+            compile_profile: CargoCompileProfile::Release,
+        };
+        let group = root.join("w").join(windows_group_key(&key));
+        for (target, directory) in [
+            ("x", "t-x"),
+            ("X", "t-X"),
+            ("t-x", "t-t-x"),
+            ("./x", "t-x"),
+            ("custom/spec.json", "t-custom/spec.json"),
+        ] {
+            key.target_triple = target.into();
+            let path = template_workspace_path_at(&root, &key, true).unwrap();
+            assert_eq!(path, group.join(directory).join("r"));
+            super::prune::validate_windows_workspace_path(&root, &path).unwrap();
+        }
+        key.target_triple = group.join("x").to_string_lossy().into_owned();
+        assert_eq!(
+            template_workspace_path_at(&root, &key, true).unwrap(),
+            group.join("t-x/r")
+        );
+        for target in [
+            String::new(),
+            ".".into(),
+            "../x".into(),
+            root.join("outside").to_string_lossy().into_owned(),
+        ] {
+            key.target_triple = target;
+            assert!(template_workspace_path_at(&root, &key, true).is_err());
+        }
+        key.target_triple = "custom/../x".into();
+        let path = template_workspace_path_at(&root, &key, true).unwrap();
+        assert!(super::prune::validate_windows_workspace_path(&root, &path).is_err());
+    }
+
+    #[test]
     fn windows_incomplete_workspace_recovers_and_warm_reuse_skips_artifact_inventory() {
         use std::fs;
 
@@ -205,7 +278,7 @@ mod tests {
         let target = BuildTarget::from_cli(Some("x86_64-pc-windows-msvc")).unwrap();
         let profile = CargoCompileProfile::Release;
         let key = super::resolve_template_cache_key(&target, profile).unwrap();
-        let path = template_workspace_path_at(&root, &key, true);
+        let path = template_workspace_path_at(&root, &key, true).unwrap();
         fs::create_dir_all(&path).unwrap();
         fs::write(path.join("interrupted"), "incomplete owned workspace").unwrap();
 
