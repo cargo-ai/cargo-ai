@@ -117,7 +117,8 @@ impl CacheIdentity {
             .unwrap();
         let target = std::env::var("CARGO_BUILD_TARGET")
             .ok()
-            .filter(|s| !s.trim().is_empty())
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
             .unwrap_or_else(|| host.to_string());
         Self {
             binary: digest(cli).unwrap(),
@@ -138,9 +139,27 @@ impl CacheIdentity {
                 digest.update((value.len() as u64).to_le_bytes());
                 digest.update(value.as_bytes());
             }
+            // Cargo retains the full triple inside explicit-target build output.
+            let target = if self.target == "x86_64-pc-windows-msvc" {
+                PathBuf::from("x")
+            } else {
+                use std::path::Component;
+                let raw = Path::new(&self.target);
+                let mut parts = raw.strip_prefix(".").unwrap_or(raw).components();
+                let Some(Component::Normal(first)) = parts.next() else {
+                    panic!("qualification target must identify a relative cache directory");
+                };
+                assert!(
+                    parts.clone().all(|c| matches!(c, Component::Normal(_))),
+                    "qualification target must stay within its cache group"
+                );
+                let mut directory = std::ffi::OsString::from("t-");
+                directory.push(first);
+                PathBuf::from(directory).join(parts.as_path())
+            };
             return PathBuf::from("w")
                 .join(format!("{:x}", digest.finalize()))
-                .join(&self.target)
+                .join(target)
                 .join("r");
         }
         PathBuf::from(&self.binary)
@@ -264,8 +283,26 @@ mod tests {
         assert_eq!(parts.len(), 4);
         assert_eq!(parts[0], "w");
         assert_eq!(parts[1].len(), 64);
-        assert_eq!(parts[2], identity.target.as_str());
+        assert_eq!(parts[2], "x");
         assert_eq!(parts[3], "r");
+        for (triple, directory) in [
+            ("x", "t-x"),
+            ("t-x", "t-t-x"),
+            ("custom/spec.json", "t-custom/spec.json"),
+            ("aarch64-pc-windows-msvc", "t-aarch64-pc-windows-msvc"),
+        ] {
+            let other = CacheIdentity {
+                target: triple.to_owned(),
+                ..identity.clone()
+            };
+            assert_eq!(
+                other.relative_path_for(true),
+                PathBuf::from(parts[0])
+                    .join(parts[1])
+                    .join(directory)
+                    .join("r")
+            );
+        }
         let mut changed = identity.clone();
         changed.binary.replace_range(63.., "b");
         assert_ne!(path, changed.relative_path_for(true));

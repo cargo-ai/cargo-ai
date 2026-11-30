@@ -3005,8 +3005,8 @@ fn run_live_hosted_smoke(provider: &str, key_env: &str, model_env: &str) {
     let fixture = Fixture::new();
     let run = run_profile_probe(&fixture, provider, &model, &api_key, None);
     if let Some(report) = report {
-        report
-            .write(
+        let (_, details) = report
+            .write_with_details(
                 provider,
                 &model,
                 &format!("{provider}-api"),
@@ -3016,7 +3016,7 @@ fn run_live_hosted_smoke(provider: &str, key_env: &str, model_env: &str) {
             )
             .expect("complete sanitized qualification report");
         let saved = fs::read(&report.path).expect("qualification report should be readable");
-        emit_qualification_execution_failure(&saved, &run.stderr);
+        emit_qualification_failure(&saved, &run.stderr, &details);
     } else {
         strict_live_probe(&run).expect("live provider smoke failed");
         let events = fs::read_to_string(&fixture.usage).expect("usage log should exist");
@@ -3025,16 +3025,70 @@ fn run_live_hosted_smoke(provider: &str, key_env: &str, model_env: &str) {
     }
 }
 
-fn emit_qualification_execution_failure(report: &[u8], stderr: &[u8]) {
-    if let Some(line) = qualification_execution_failure_line(report, stderr) {
+fn emit_qualification_failure(
+    report: &[u8],
+    stderr: &[u8],
+    details: &qualification_report::ProbeDetails,
+) {
+    for line in qualification_failure_lines(report, stderr, details) {
         // Report-writing tests pass even when the probe fails. Direct stderr keeps
-        // this fixed diagnostic visible through libtest's successful-test capture.
+        // sanitized diagnostics visible through libtest's successful-test capture.
         writeln!(std::io::stderr(), "{line}").expect("write fixed qualification diagnostic");
     }
 }
 
+fn qualification_failure_lines(
+    report: &[u8],
+    stderr: &[u8],
+    details: &qualification_report::ProbeDetails,
+) -> Vec<String> {
+    use qualification_report::ProbeDetails;
+    let Ok(record) = serde_json::from_slice::<Value>(report) else {
+        return Vec::new();
+    };
+    let category = qualification_execution_failure_category(&record, stderr);
+    let mut lines: Vec<String> = category.into_iter().map(str::to_owned).collect();
+    let number = |value: Option<u32>| {
+        value
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "unavailable".into())
+    };
+    match details {
+        ProbeDetails::MistralHttpStatus(status)
+            if record["provider"] == "mistral"
+                && record["outcome"] == "failure"
+                && record["diagnostic"] == "unknown" =>
+        {
+            lines.push(format!(
+                "Qualification provider failure detail: http_status={}",
+                number(status.map(u32::from))
+            ));
+        }
+        ProbeDetails::GeminiUsage {
+            finish_reason,
+            output_tokens,
+            thought_tokens,
+        } if record["provider"] == "gemini"
+            && category == Some("Qualification execution failure category: json_parse") =>
+        {
+            lines.push(format!(
+                "Qualification execution failure detail: finish_reason={} output_tokens={} thought_tokens={}",
+                finish_reason.unwrap_or("unavailable"),
+                number(*output_tokens),
+                number(*thought_tokens)
+            ));
+        }
+        _ => {}
+    }
+    lines
+}
+
 fn qualification_execution_failure_line(report: &[u8], stderr: &[u8]) -> Option<&'static str> {
     let record: Value = serde_json::from_slice(report).ok()?;
+    qualification_execution_failure_category(&record, stderr)
+}
+
+fn qualification_execution_failure_category(record: &Value, stderr: &[u8]) -> Option<&'static str> {
     if record["outcome"] != "failure" || record["diagnostic"] != "execution_failure" {
         return None;
     }
@@ -4131,10 +4185,19 @@ fn qualification_reports_validate_real_probes_and_keep_strict_diagnostics() {
 fn qualification_execution_failure_is_visible_with_default_test_capture() {
     const CHILD: &str = "CARGO_AI_TEST_QUALIFICATION_DETAIL_CHILD";
     if std::env::var_os(CHILD).is_some() {
-        emit_qualification_execution_failure(
-            br#"{"outcome":"failure","diagnostic":"execution_failure"}"#,
-            b"x Run failed\nProvider output did not match the required JSON schema.\nProblem\n- The provider returned output that could not be parsed as JSON.\nRaw output\nprivate-response-sentinel qualification-fake-secret-sentinel",
-        );
+        for (provider, patch) in [
+            ("gemini", serde_json::json!({})),
+            (
+                "mistral",
+                serde_json::json!({"error":{"kind":"other","http_status":418}}),
+            ),
+            ("mistral", serde_json::json!({"error":{"kind":"other"}})),
+        ] {
+            let fixture = Fixture::new();
+            let (report, details) =
+                qualification_diagnostic_fixture(&fixture, provider, patch).unwrap();
+            emit_qualification_failure(&report, QUALIFICATION_PARSE_STDERR, &details);
+        }
         return;
     }
     let child = Command::new(std::env::current_exe().unwrap())
@@ -4150,7 +4213,7 @@ fn qualification_execution_failure_is_visible_with_default_test_capture() {
     assert!(String::from_utf8_lossy(&child.stdout).contains("1 passed"));
     assert_eq!(
         child.stderr,
-        b"Qualification execution failure category: json_parse\n"
+        b"Qualification execution failure category: json_parse\nQualification execution failure detail: finish_reason=completed output_tokens=128 thought_tokens=64\nQualification provider failure detail: http_status=418\nQualification provider failure detail: http_status=unavailable\n"
     );
     for sentinel in [
         "private-response-sentinel",
@@ -4158,6 +4221,187 @@ fn qualification_execution_failure_is_visible_with_default_test_capture() {
     ] {
         assert!(!String::from_utf8_lossy(&child.stdout).contains(sentinel));
     }
+}
+
+const QUALIFICATION_PARSE_STDERR: &[u8] = b"x Run failed\nProvider output did not match the required JSON schema.\nProblem\n- The provider returned output that could not be parsed as JSON.\nRaw output\nprivate-response-sentinel qualification-fake-secret-sentinel https://private.invalid";
+
+fn qualification_diagnostic_fixture(
+    fixture: &Fixture,
+    provider: &str,
+    patch: Value,
+) -> Result<(Vec<u8>, qualification_report::ProbeDetails), &'static str> {
+    let mut request = serde_json::json!({
+        "event_type":"provider_request_completed", "root_run_id":"private-root-sentinel",
+        "agent_run_id":"private-agent-sentinel", "depth":0,
+        "status":if provider == "mistral" {"failed"} else {"success"},
+        "provider":{"server":provider,"profile":"diagnostic-api","model":"private-model-sentinel","auth_mode":"api_key"},
+        "provider_request_id":"private-request-sentinel",
+        "finish_reason":"completed",
+        "usage":{"output_tokens":128,"output_token_details":{"total_thought_tokens":64}},
+        "response":"private-response-sentinel", "url":"https://private.invalid"
+    });
+    for (key, value) in patch.as_object().unwrap() {
+        request[key] = value.clone();
+    }
+    let events = [
+        serde_json::json!({"event_type":"usage_log_started","root_run_id":"private-root-sentinel","usage_log_format_version":"2026-06-10.r1"}),
+        serde_json::json!({"event_type":"agent_run_started","root_run_id":"private-root-sentinel","agent_run_id":"private-agent-sentinel","depth":0}),
+        request,
+        serde_json::json!({"event_type":"agent_run_completed","root_run_id":"private-root-sentinel","agent_run_id":"private-agent-sentinel","depth":0,"status":"failed"}),
+        serde_json::json!({"event_type":"root_run_completed","root_run_id":"private-root-sentinel","status":"failed"}),
+    ];
+    fs::write(
+        &fixture.usage,
+        events
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+    .unwrap();
+    let context = qualification_report::Context {
+        path: fixture.root.join("report.json"),
+        candidate: "a".repeat(40),
+        run_id: "123".into(),
+        run_attempt: "2".into(),
+        probe_id: "b".repeat(32),
+    };
+    let (outcome, details) = context.write_with_details(
+        provider,
+        "private-model-sentinel",
+        "diagnostic-api",
+        "qualification-fake-secret-sentinel",
+        Some(1),
+        &fixture.usage,
+    )?;
+    assert_eq!(outcome, "failure");
+    let saved = fs::read(context.path).unwrap();
+    let record = qualification_policy::Record::parse(&saved).unwrap();
+    assert_eq!(record.outcome, qualification_policy::Outcome::Failure);
+    assert!(!record.diagnostic.retryable());
+    Ok((saved, details))
+}
+
+#[test]
+fn qualification_failure_details_use_only_validated_allowlisted_usage() {
+    use qualification_report::ProbeDetails;
+    for reason in ["completed", "MAX_TOKENS"] {
+        let fixture = Fixture::new();
+        let (saved, details) = qualification_diagnostic_fixture(
+            &fixture,
+            "gemini",
+            serde_json::json!({"finish_reason":reason}),
+        )
+        .unwrap();
+        assert_eq!(
+            details,
+            ProbeDetails::GeminiUsage {
+                finish_reason: Some(reason),
+                output_tokens: Some(128),
+                thought_tokens: Some(64)
+            }
+        );
+        let lines = qualification_failure_lines(&saved, QUALIFICATION_PARSE_STDERR, &details);
+        assert_eq!(lines.len(), 2);
+        assert!(lines[1].contains(&format!(
+            "finish_reason={reason} output_tokens=128 thought_tokens=64"
+        )));
+        let schema = b"x Run failed\nProvider output did not match the required JSON schema.\nProblem\n- unexpected schema\nRaw output\nprivate-response-sentinel";
+        assert_eq!(
+            qualification_failure_lines(&saved, schema, &details),
+            ["Qualification execution failure category: schema_validation"]
+        );
+        assert_eq!(
+            qualification_failure_lines(
+                &saved,
+                b"unrecognized private-response-sentinel",
+                &details
+            ),
+            ["Qualification execution failure category: unknown"]
+        );
+    }
+    for invalid in [
+        Value::Null,
+        serde_json::json!(-1),
+        serde_json::json!(1.5),
+        serde_json::json!(1_000_001),
+        serde_json::json!("private-response-sentinel"),
+        serde_json::json!({"value":1}),
+        serde_json::json!([1]),
+    ] {
+        let fixture = Fixture::new();
+        let (saved, details) = qualification_diagnostic_fixture(&fixture, "gemini", serde_json::json!({
+            "finish_reason":"private-response-sentinel\nforged detail",
+            "usage":{"output_tokens":invalid,"output_token_details":{"total_thought_tokens":invalid}}
+        })).unwrap();
+        assert_eq!(
+            details,
+            ProbeDetails::GeminiUsage {
+                finish_reason: None,
+                output_tokens: None,
+                thought_tokens: None
+            }
+        );
+        let lines = qualification_failure_lines(&saved, QUALIFICATION_PARSE_STDERR, &details);
+        assert_eq!(lines[1], "Qualification execution failure detail: finish_reason=unavailable output_tokens=unavailable thought_tokens=unavailable");
+        for forbidden in [
+            "private-response-sentinel",
+            "qualification-fake-secret-sentinel",
+            "private-model-sentinel",
+            "private-root-sentinel",
+            "private-request-sentinel",
+            "https://",
+            "cps-",
+        ] {
+            assert!(!String::from_utf8_lossy(&saved).contains(forbidden));
+            assert!(!lines.join("\n").contains(forbidden));
+        }
+    }
+    for (status, expected) in [
+        (serde_json::json!(100), Some(100)),
+        (serde_json::json!(418), Some(418)),
+        (serde_json::json!(499), Some(499)),
+        (Value::Null, None),
+        (serde_json::json!(99), None),
+        (serde_json::json!(600), None),
+    ] {
+        let fixture = Fixture::new();
+        let (saved, details) = qualification_diagnostic_fixture(&fixture, "mistral", serde_json::json!({"error":{"kind":"other","http_status":status,"message":"private-response-sentinel"}})).unwrap();
+        assert_eq!(details, ProbeDetails::MistralHttpStatus(expected));
+        let lines = qualification_failure_lines(&saved, QUALIFICATION_PARSE_STDERR, &details);
+        assert_eq!(
+            lines,
+            [format!(
+                "Qualification provider failure detail: http_status={}",
+                expected
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| "unavailable".into())
+            )]
+        );
+    }
+    for invalid in [
+        serde_json::json!("418"),
+        serde_json::json!(-1),
+        serde_json::json!(418.5),
+        serde_json::json!(65536),
+    ] {
+        let fixture = Fixture::new();
+        assert!(qualification_diagnostic_fixture(
+            &fixture,
+            "mistral",
+            serde_json::json!({"error":{"kind":"other","http_status":invalid}})
+        )
+        .is_err());
+        assert!(!fixture.root.join("report.json").exists());
+    }
+    let fixture = Fixture::new();
+    let (saved, details) =
+        qualification_diagnostic_fixture(&fixture, "openai", serde_json::json!({})).unwrap();
+    assert_eq!(details, ProbeDetails::None);
+    assert_eq!(
+        qualification_failure_lines(&saved, QUALIFICATION_PARSE_STDERR, &details),
+        ["Qualification execution failure category: json_parse"]
+    );
 }
 
 #[test]

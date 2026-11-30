@@ -18,6 +18,10 @@ struct Event {
     status: Option<String>,
     provider: Option<Provider>,
     error: Option<UsageError>,
+    #[serde(default)]
+    finish_reason: serde_json::Value,
+    #[serde(default)]
+    usage: serde_json::Value,
 }
 
 #[derive(Deserialize)]
@@ -40,6 +44,57 @@ pub(super) struct Context {
     pub run_id: String,
     pub run_attempt: String,
     pub probe_id: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ProbeDetails {
+    None,
+    MistralHttpStatus(Option<u16>),
+    GeminiUsage {
+        finish_reason: Option<&'static str>,
+        output_tokens: Option<u32>,
+        thought_tokens: Option<u32>,
+    },
+}
+
+fn probe_details(request: &Event, provider: &str, diagnostic: Diagnostic) -> ProbeDetails {
+    match (provider, diagnostic) {
+        ("mistral", Diagnostic::Unknown) => ProbeDetails::MistralHttpStatus(
+            request
+                .error
+                .as_ref()
+                .and_then(|error| error.http_status)
+                .filter(|status| (100..=599).contains(status)),
+        ),
+        ("gemini", Diagnostic::ExecutionFailure) => {
+            let finish_reason = match request.finish_reason.as_str() {
+                Some("completed") => Some("completed"),
+                Some("incomplete") => Some("incomplete"),
+                Some("failed") => Some("failed"),
+                Some("cancelled") => Some("cancelled"),
+                Some("STOP") => Some("STOP"),
+                Some("MAX_TOKENS") => Some("MAX_TOKENS"),
+                Some("SAFETY") => Some("SAFETY"),
+                Some("RECITATION") => Some("RECITATION"),
+                Some("OTHER") => Some("OTHER"),
+                _ => None,
+            };
+            let count = |value: &serde_json::Value| {
+                value
+                    .as_u64()
+                    .filter(|count| *count <= 1_000_000)
+                    .map(|count| count as u32)
+            };
+            ProbeDetails::GeminiUsage {
+                finish_reason,
+                output_tokens: count(&request.usage["output_tokens"]),
+                thought_tokens: count(
+                    &request.usage["output_token_details"]["total_thought_tokens"],
+                ),
+            }
+        }
+        _ => ProbeDetails::None,
+    }
 }
 
 fn hexadecimal(value: &str, length: usize) -> bool {
@@ -135,6 +190,19 @@ impl Context {
         exit: Option<i32>,
         usage: &Path,
     ) -> Result<&'static str, &'static str> {
+        self.write_with_details(provider, model, profile, token, exit, usage)
+            .map(|(outcome, _)| outcome)
+    }
+
+    pub fn write_with_details(
+        &self,
+        provider: &str,
+        model: &str,
+        profile: &str,
+        token: &str,
+        exit: Option<i32>,
+        usage: &Path,
+    ) -> Result<(&'static str, ProbeDetails), &'static str> {
         self.validate()?;
         if !["openai", "anthropic", "gemini", "xai", "mistral"].contains(&provider) {
             return Err("invalid qualification provider");
@@ -147,12 +215,15 @@ impl Context {
         if token.is_empty() || raw.contains(token) {
             return Err("invalid usage redaction");
         }
-        let outcome = classify(&raw, provider, model, profile, exit)?;
+        let events = parse_events(&raw)?;
+        let outcome = classify_events(&events, provider, model, profile, exit)?;
+        let diagnostic = diagnostic(&events[2], outcome);
+        let details = probe_details(&events[2], provider, diagnostic);
         let bytes = serde_json::to_vec(&json!({
             "schema_version": 1, "candidate": self.candidate, "provider": provider,
             "run_id": self.run_id, "run_attempt": self.run_attempt,
             "probe_id": self.probe_id, "outcome": outcome,
-            "diagnostic": diagnostic(&raw, outcome)?,
+            "diagnostic": diagnostic,
         }))
         .map_err(|_| "qualification serialization failed")?;
         let mut file = fs::OpenOptions::new()
@@ -162,7 +233,7 @@ impl Context {
             .map_err(|_| "qualification destination must be new")?;
         file.write_all(&bytes)
             .map_err(|_| "qualification write failed")?;
-        Ok(outcome)
+        Ok((outcome, details))
     }
 }
 
@@ -173,11 +244,23 @@ pub(super) fn classify(
     profile: &str,
     exit: Option<i32>,
 ) -> Result<&'static str, &'static str> {
-    let events: Vec<Event> = raw
-        .lines()
+    classify_events(&parse_events(raw)?, provider, model, profile, exit)
+}
+
+fn parse_events(raw: &str) -> Result<Vec<Event>, &'static str> {
+    raw.lines()
         .map(serde_json::from_str)
         .collect::<Result<_, _>>()
-        .map_err(|_| "malformed usage evidence")?;
+        .map_err(|_| "malformed usage evidence")
+}
+
+fn classify_events(
+    events: &[Event],
+    provider: &str,
+    model: &str,
+    profile: &str,
+    exit: Option<i32>,
+) -> Result<&'static str, &'static str> {
     let expected = [
         "usage_log_started",
         "agent_run_started",
@@ -254,16 +337,14 @@ pub(super) fn classify(
     }
 }
 
-fn diagnostic(raw: &str, outcome: &str) -> Result<Diagnostic, &'static str> {
+fn diagnostic(request: &Event, outcome: &str) -> Diagnostic {
     if outcome == "pass" {
-        return Ok(Diagnostic::None);
+        return Diagnostic::None;
     }
-    let request: Event = serde_json::from_str(raw.lines().nth(2).ok_or("missing request")?)
-        .map_err(|_| "invalid request")?;
-    let Some(error) = request.error else {
-        return Ok(Diagnostic::ExecutionFailure);
+    let Some(error) = &request.error else {
+        return Diagnostic::ExecutionFailure;
     };
-    Ok(match error.kind.as_str() {
+    match error.kind.as_str() {
         "ratelimited" => Diagnostic::RateLimited,
         "connectivity" => Diagnostic::Connectivity,
         "timeout" => Diagnostic::Timeout,
@@ -273,5 +354,5 @@ fn diagnostic(raw: &str, outcome: &str) -> Result<Diagnostic, &'static str> {
         "invalidresponse" => Diagnostic::InvalidResponse,
         _ if error.http_status.is_some_and(|s| (500..600).contains(&s)) => Diagnostic::ServerError,
         _ => Diagnostic::Unknown,
-    })
+    }
 }
