@@ -3003,7 +3003,7 @@ fn run_live_hosted_smoke(provider: &str, key_env: &str, model_env: &str) {
     let report =
         qualification_report::Context::from_environment().expect("valid qualification mode");
     let fixture = Fixture::new();
-    let run = run_profile_probe(&fixture, provider, &model, &api_key, None);
+    let run = run_profile_probe(&fixture, provider, &model, &api_key, None, report.is_some());
     if let Some(report) = report {
         let (_, details) = report
             .write_with_details(
@@ -3129,6 +3129,7 @@ fn run_profile_probe(
     model: &str,
     api_key: &str,
     url: Option<&str>,
+    qualification: bool,
 ) -> Output {
     assert!(
         !api_key.is_empty() && !model.trim().is_empty(),
@@ -3136,6 +3137,12 @@ fn run_profile_probe(
     );
     let cli = env!("CARGO_BIN_EXE_cargo-ai");
     let profile = format!("{provider}-api");
+    // Gemini counts thinking and visible JSON against the same output limit.
+    let max_output_tokens = if qualification && provider == "gemini" {
+        "1024"
+    } else {
+        "128"
+    };
     let add = fixture
         .isolated_command(cli)
         .args([
@@ -3150,7 +3157,7 @@ fn run_profile_probe(
             "--auth",
             "api_key",
             "--max-output-tokens",
-            "128",
+            max_output_tokens,
         ])
         .output()
         .expect("hosted profile add should start");
@@ -4431,7 +4438,7 @@ fn qualification_execution_failure_categories_are_sanitized_and_do_not_change_po
             200,
             gemini_response(model_output),
         );
-        let output = run_profile_probe(&fixture, "gemini", model, token, Some(&mock.url));
+        let output = run_profile_probe(&fixture, "gemini", model, token, Some(&mock.url), true);
         let request = mock.finish();
         assert!(request.contains(model));
         assert!(request.contains(token));
@@ -4506,10 +4513,28 @@ fn qualification_probe_case(provider: &str, mock: MockServer, expected: &str, di
     let fixture = Fixture::new();
     let model = "qualification-mock-model";
     let token = "qualification-fake-secret-sentinel";
-    let output = run_profile_probe(&fixture, provider, model, token, Some(&mock.url));
+    let output = run_profile_probe(&fixture, provider, model, token, Some(&mock.url), true);
     let request = mock.finish();
     assert!(request.contains(model));
     assert!(request.contains(token));
+    let body: Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+    match provider {
+        "gemini" => {
+            assert_eq!(
+                body["generation_config"],
+                serde_json::json!({"max_output_tokens": 1024})
+            );
+            assert_eq!(body["response_format"]["mime_type"], "application/json");
+            assert_eq!(
+                body["response_format"]["schema"],
+                serde_json::from_str::<Value>(definition_json()).unwrap()["agent_schema"]
+            );
+        }
+        "openai" => assert_eq!(body["max_completion_tokens"], 128),
+        "xai" => assert_eq!(body["max_output_tokens"], 128),
+        "mistral" | "anthropic" => assert_eq!(body["max_tokens"], 128),
+        _ => unreachable!("unsupported qualification fixture"),
+    }
     let report = qualification_report::Context {
         path: fixture.root.join("report.json"),
         candidate: "a".repeat(40),
