@@ -346,7 +346,7 @@ mod tests {
     }
 
     fn create_workspace(root: &Path, key: &TemplateCacheKey) -> PathBuf {
-        let path = template_workspace_path_at(root, key, true);
+        let path = template_workspace_path_at(root, key, true).unwrap();
         fs::create_dir_all(path.join("src")).unwrap();
         fs::create_dir_all(path.join("target")).unwrap();
         fs::write(
@@ -408,7 +408,7 @@ mod tests {
     #[test]
     fn windows_preparation_allows_incomplete_owned_workspaces_and_rejects_escape() {
         let root = temp_test_dir();
-        let path = template_workspace_path_at(&root, &windows_key(), true);
+        let path = template_workspace_path_at(&root, &windows_key(), true).unwrap();
         validate_windows_workspace_path(&root, &path).unwrap();
         fs::create_dir_all(&path).unwrap();
         fs::write(path.join("notes"), "preserve").unwrap();
@@ -448,7 +448,7 @@ mod tests {
         let outside = temp_test_dir();
         fs::write(outside.join("preserve"), "external sentinel").unwrap();
         let key = windows_key();
-        let path = template_workspace_path_at(&root, &key, true);
+        let path = template_workspace_path_at(&root, &key, true).unwrap();
         let namespace = root.join("w");
         link_directory(&namespace, &outside);
         assert!(validate_windows_workspace_path(&root, &path).is_err());

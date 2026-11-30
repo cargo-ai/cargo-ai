@@ -695,6 +695,51 @@ fn project_data_assembly_excludes_mutable_files_and_preserves_rejected_outputs()
     );
 }
 
+#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
+#[test]
+fn explicit_native_windows_target_builds_and_reuses_the_release_template() {
+    use std::os::windows::ffi::OsStrExt;
+
+    let mut fixture = Fixture::new("explicit-native-target");
+    let home_length = fixture.cargo_ai_home.as_os_str().encode_wide().count();
+    let padding = 31usize.saturating_sub(home_length);
+    fixture.cargo_ai_home = fixture.root.join(format!("h{}", "_".repeat(padding)));
+    fs::create_dir_all(&fixture.cargo_ai_home).unwrap();
+    fs::write(
+        fixture.root.join("agent.json"),
+        structural_definition("cargo", &["--version"]).to_string(),
+    )
+    .unwrap();
+    for expected in ["Created warmed template", "Reused warmed template"] {
+        let output = data_cli(
+            &fixture,
+            &fixture.root,
+            &[
+                "hatch",
+                "explicit_native",
+                "--config",
+                "agent.json",
+                "--target",
+                "x86_64-pc-windows-msvc",
+                "--force",
+            ],
+        );
+        assert_success(&output, "explicit native Windows release hatch");
+        let summary = output_text(&output);
+        assert!(summary.contains(expected), "{summary}");
+        assert!(summary.contains("Cargo profile  release"), "{summary}");
+        assert!(fixture.root.join("explicit_native.exe").is_file());
+    }
+    let mut groups = fs::read_dir(fixture.cargo_ai_home.join("templates/w")).unwrap();
+    let group = groups.next().unwrap().unwrap().path();
+    assert!(groups.next().is_none());
+    let source = group.join("x/r/target/x86_64-pc-windows-msvc/release/explicit_native.exe");
+    assert_eq!(
+        fs::read(source).unwrap(),
+        fs::read(fixture.root.join("explicit_native.exe")).unwrap()
+    );
+}
+
 #[test]
 fn writing_tool_keeps_sibling_children_across_interpreted_generated_and_installed_runs() {
     let fixture = Fixture::new("data-tool");
@@ -716,13 +761,18 @@ fn writing_tool_keeps_sibling_children_across_interpreted_generated_and_installe
             .lines()
             .find_map(|line| line.strip_prefix("host: "))
             .unwrap();
+        let compact_target = if host == "x86_64-pc-windows-msvc" {
+            "x".to_owned()
+        } else {
+            format!("t-{host}")
+        };
         let modeled_library = |home: &std::path::Path, compact: bool, profile: &str| {
             let mut path = home.join("templates");
             if compact {
                 path = path
                     .join("w")
                     .join("0".repeat(64))
-                    .join(host)
+                    .join(&compact_target)
                     .join(if profile == "release" { "r" } else { "d" });
             } else {
                 path = path
