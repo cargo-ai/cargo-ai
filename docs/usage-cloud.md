@@ -2,9 +2,25 @@
 
 Local recording, local expiry and cloud sending are separate choices. Usage
 collection continues to work without a signed-in account. Cloud analytics accepts
-a limited metadata projection; it cannot restore all original local details.
-Check `cargo ai usage cloud status --remote --json` for service availability before
-enabling it. These commands require a service advertising upload protocol 2.
+a limited set of metadata and hosted backup handles restoration separately.
+Use `cargo ai usage cloud status --remote --json` to check service availability
+before enabling analytics. Cloud enablement and uploads require a service
+advertising upload protocol 2. Local retention and local status work offline.
+
+## Upgrade a shared Cargo-AI Home
+
+A passive query in 0.6.0 reads existing v1 history without migrating the database.
+The first writable open migrates it to schema v2, including an ordinary tracked
+run with cloud analytics off. Upgrade the CLI and rebuild or re-hatch generated
+agents that record into that Home. A 0.5.0 binary rejects the migrated store and
+an older agent can continue running with gaps in usage history. The private
+v1 recovery image contains only records committed before migration.
+
+Even with rolling expiry off, new records have a 512 MiB capture budget and a
+256 MiB free-space reserve. The budget counts active SQLite pages and the
+physical write-ahead log. When a new record would cross a limit, recording can
+pause while the application runs. Inspect `cargo ai usage retention status --json`
+for the pause reason, readiness to resume and coverage gaps.
 
 ## Select a local window
 

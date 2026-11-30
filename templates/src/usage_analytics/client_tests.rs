@@ -189,6 +189,21 @@ async fn denied_history_never_opens_state_or_calls_network() {
     assert_eq!(value["result"]["outcome"], "plan_limit_denied");
     assert!(!home.path.exists());
 }
+
+#[tokio::test]
+async fn disabled_sync_reports_read_only_local_state_and_no_remote_effect() {
+    let home = Home::new("http://127.0.0.1:1/account".into(), false);
+    let value = invoke(&["cloud", "sync"]).await;
+    assert_eq!(value["result"]["outcome"], "failed");
+    assert_eq!(value["result"]["reason"], "cloud_disabled");
+    assert_eq!(
+        value["effects"],
+        json!({"local": "read_only", "remote": "unapplied"})
+    );
+    assert_eq!(value["postconditions_verified"], false);
+    assert!(!home.path.exists());
+}
+
 #[tokio::test]
 async fn enable_never_uploads_and_oldest_first_sync_preserves_local_history() {
     let mut server = Server::new_async().await;
