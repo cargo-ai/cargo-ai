@@ -68,6 +68,10 @@ Artifacts retain compiler-reported dependency identities/features, installation 
 
 ## Release status
 
+### 0.6.0 preparation
+
+The [0.6.0 notes](../releases/0.6.0.md) describe the shared usage database migration, optional rolling history and resumable cloud sync. Qualification targets the integrated source commit. After publication, Registry Installation checks the published crate with a clean Cargo install on Linux, macOS and Windows. The latest recorded publication and installation results are for 0.5.0 below.
+
 ### 0.5.0 recorded results
 
 Verified: 2026-10-22 (America/New_York; registry completion 2026-10-23 UTC). [0.5.0](../releases/0.5.0.md) publishes the application-interface milestone: opt-in machine contracts, portable actions, structured results, authorized artifact reads and native AI roles. The non-yanked crates.io archive embeds clean source `e8616a2a22f17631467573b7fcca97c5de67d02e`, matching tag `v0.5.0`. SHA-256 `da51e9b4907a31f35821fac388aa4933144c51f6cec79bfd13f019acfb992a52` is byte-identical to the reviewed package. Later documentation updates do not change the released source.

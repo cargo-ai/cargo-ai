@@ -33,6 +33,10 @@ Implementation details may change underneath those surfaces. Compatible additive
 
 Useful `0.x` releases continue while real use and user feedback inform that decision. There is no fixed `1.0.0` launch date or requirement to align it with another application release. Security and release qualification remain required for the selected release regardless of its version number.
 
+## 0.6.0 usage database migration
+
+The 0.6.0 line introduces a writable usage schema that older binaries cannot open. A passive query can read populated v1 history. The first writable open migrates the shared store to v2, including when cloud analytics is off. Coordinate the CLI upgrade with rebuilding or re-hatching agents that write to the same Cargo-AI Home. See the [0.6.0 upgrade notes](./releases/0.6.0.md#upgrade-binaries-that-share-a-home).
+
 ## 0.5.0 Milestone
 
 [0.5.0](./releases/0.5.0.md) introduces the application-facing machine interface, portable declared actions, structured results, authorized artifact reads and native AI roles. It is a larger product milestone under the pre-1.0 policy, not a claim that every existing 0.4.x workflow must migrate. Human output, existing command-specific JSON and supported legacy definitions retain their contracts; new interfaces require explicit capability and revision negotiation.

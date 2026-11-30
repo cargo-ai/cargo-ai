@@ -1,4 +1,4 @@
-# Cargo AI Usage Ledger
+# Cargo-AI Usage Ledger
 
 Use this file when a user wants token usage, provider timing, run timing, or embedding-friendly accounting for Cargo AI runs.
 
@@ -136,7 +136,11 @@ When a project opts in with `[runtime] data_root = ".cargo-ai/data"`, an action'
 
 ## Automatic History and CLI JSON
 
-Current runtimes collect metadata automatically into the selected Cargo AI Home at `usage/usage.sqlite3`. This history is shared across projects, profiles, parent/child runs and newly built standalone agents. No account, daemon or per-run flag is needed. Older binaries keep their original opt-in behavior; rebuild or rehatch them for automatic history.
+Current runtimes collect metadata automatically into the selected Cargo-AI Home at `usage/usage.sqlite3`. This history is shared across projects, profiles, parent/child runs and newly built standalone agents. No account, daemon or per-run flag is needed. Rebuild or re-hatch binaries that predate automatic tracking to enable it.
+
+When upgrading to 0.6.0, coordinate the CLI upgrade with rebuilding or re-hatching every generated agent that records into the same Home. Passive queries preserve a v1 database. The first writable open migrates it to schema v2, even with cloud analytics off. A 0.5.0 binary rejects the migrated store and an older agent can keep running with gaps in recorded usage. The private v1 recovery image predates any subsequent records.
+
+New local capture has a 512 MiB budget and a 256 MiB free-space reserve even with rolling expiry off. Reaching a limit can pause recording while the application continues. `cargo ai usage retention status --json` reports storage, pause reason, readiness to resume and coverage gaps.
 
 ```bash
 cargo ai usage settings --json

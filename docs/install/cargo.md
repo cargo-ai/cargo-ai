@@ -1,10 +1,10 @@
-# Install Cargo AI With Cargo
+# Install Cargo-AI With Cargo
 
 This is the preferred install path today.
 
 It gives you:
 
-- the full Cargo AI CLI
+- the full Cargo-AI CLI
 - the normal `cargo ai ...` workflow
 - direct `cargo-ai ...` invocation when Cargo's bin directory is on `PATH`
 - access to native-export commands such as `hatch`
@@ -21,13 +21,13 @@ Verify Cargo is available:
 cargo --version
 ```
 
-## 2. Install Cargo AI
+## 2. Install Cargo-AI
 
 ```bash
 cargo install cargo-ai
 ```
 
-Use the current stable Rust toolchain for installation. Cargo resolves compatible dependency versions from the package manifest. Cargo AI's release checks exercise both the packaged dependency lockfile and a freshly resolved dependency graph.
+Use the current stable Rust toolchain for installation. Cargo resolves compatible dependency versions from the package manifest. Cargo-AI's release checks exercise both the packaged dependency lockfile and a freshly resolved dependency graph.
 
 Verify the install:
 
@@ -48,7 +48,7 @@ After `cargo install`, Cargo places the `cargo-ai` executable in Cargo's bin dir
 
 Many `rustup` installations already configure this, but if direct `cargo-ai` invocation is not found, add Cargo's bin directory to your shell or user `PATH`.
 
-## 4. Upgrade Cargo AI
+## 4. Upgrade Cargo-AI
 
 Upgrades remain manual:
 
@@ -56,14 +56,11 @@ Upgrades remain manual:
 cargo install cargo-ai
 ```
 
-Cargo AI uses a product-oriented pre-`1.0.0` release policy:
+A new pre-1.0 minor line can mark a larger product milestone or meaningful migration risk. Compatible additions and fixes can ship on the current line. See [Versioning](../../VERSIONING.md).
 
-- `0.y.0` means meaningful product or contract evolution
-- `0.y.z` is reserved for smaller fixes and polish
+When moving from 0.5.0 to 0.6.0, upgrade the CLI and rebuild or re-hatch generated agents that record usage in the same Cargo-AI Home. A passive query leaves v1 history in place. The first writable open, including an ordinary tracked run, migrates it to schema v2. Older binaries reject the migrated store and can leave gaps in recorded usage. The recovery image contains the history committed before migration. See the [0.6.0 upgrade notes](../../releases/0.6.0.md#upgrade-binaries-that-share-a-home).
 
-See [Versioning](../../VERSIONING.md) for the public versioning policy.
-
-For `0.3.x → 0.4.0`, review the [release notes](../../releases/0.4.0.md) for definition and command migration. Existing generated agents may report that they are out of sync with local Cargo AI metadata until they are re-hatched.
+For `0.3.x → 0.4.0`, review the [release notes](../../releases/0.4.0.md) for definition and command migration. Existing generated agents may report that they are out of sync with local Cargo-AI metadata until they are re-hatched.
 
 ### Optional dependency reproduction
 
@@ -77,9 +74,9 @@ This is an optional troubleshooting path. It fixes the dependency selection to t
 
 ## 5. Local State
 
-By default, Cargo AI stores local config, credentials, and internal workspaces under Cargo AI Home.
+By default, Cargo-AI stores local config, credentials, and internal workspaces under Cargo-AI Home.
 
-See [Cargo AI Home](../cargo-ai-home.md) for:
+See [Cargo-AI Home](../cargo-ai-home.md) for:
 
 - resolution order
 - stored files and directories

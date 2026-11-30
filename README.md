@@ -244,6 +244,8 @@ Runnable repository examples include [adder_test.json](./adder_test.json) and [w
 
 The [release history](./releases/README.md) collects changes and upgrade guidance by version. [0.5.0](./releases/0.5.0.md) is the latest verified release, adding opt-in machine contracts, portable actions, structured results and native AI roles. It preserves the usage-attribution capabilities from [0.4.5](./releases/0.4.5.md) and the provider/media capabilities and limitations recorded in earlier releases. See [release status and verification](./docs/testing-and-release-qualification.md#release-status) for the published source and native installation evidence.
 
+The [0.6.0 upgrade notes](./releases/0.6.0.md) explain how to update the CLI and generated agents that share a Cargo-AI Home before the first tracked run migrates its usage database. They also cover optional local expiry and explicitly initiated cloud analytics sync.
+
 ## Project Status
 
 Cargo AI remains under active development. The top release badges describe the named checks attached to the released version; current `develop` status is labeled separately. Automatic Development CI provides focused feedback. On-demand Product Qualification combines full native Core CI, package lifecycles, required/enrolled hosted providers and security into one fail-closed summary. Each family is also independently runnable; see [Testing and Product Qualification](./docs/testing-and-release-qualification.md).
