@@ -190,7 +190,7 @@ async fn execute(args: &ArgMatches) -> Result<Value, String> {
         && result.get("batches").and_then(Value::as_u64).unwrap_or(0) == 0;
     let local_read_only_sync = kind == "cloud"
         && command == "sync"
-        && (result["enabled"] == false
+        && ((result["reason"] == "cloud_disabled" && result["partial"] == false)
             || result["outcome"] == "already_running"
             || result["outcome"] == "plan_limit_denied");
     let remote_effect = if !remote {
