@@ -1,29 +1,23 @@
 # cargo-ai™
 
-<!-- Update the release version, tag-specific checks and evidence links together after publication verification. -->
-[![Latest release: v0.5.0](https://img.shields.io/badge/release-v0.5.0-blue)](https://github.com/cargo-ai/cargo-ai/releases/tag/v0.5.0)
-[![v0.5.0 Product Qualification](https://img.shields.io/github/check-runs/cargo-ai/cargo-ai/v0.5.0?nameFilter=Product%20qualification%20summary&label=v0.5.0%20Product%20Qualification)](https://github.com/cargo-ai/cargo-ai/actions/runs/39857311262)
-[![v0.5.0 Registry Installation](https://img.shields.io/github/check-runs/cargo-ai/cargo-ai/e8616a2a22f17631467573b7fcca97c5de67d02e?nameFilter=Registry%20installation%20summary&label=v0.5.0%20Registry%20Installation)](https://github.com/cargo-ai/cargo-ai/actions/runs/39875868900)
+[![Latest release v0.6.0](https://img.shields.io/badge/release-v0.6.0-blue)](https://github.com/cargo-ai/cargo-ai/releases/tag/v0.6.0)
+[![v0.6.0 source checks (GitHub + local Mac)](./docs/release-checks/0.6.0.svg)](https://github.com/cargo-ai/cargo-ai/releases/tag/v0.6.0#release-checks)
+[![v0.6.0 Registry Installation](https://img.shields.io/github/check-runs/cargo-ai/cargo-ai/2bcf1ad8a2465ffd2c25d8538040a4c6d19a25cd?nameFilter=Registry%20installation%20summary&label=v0.6.0%20Registry%20Installation)](https://github.com/cargo-ai/cargo-ai/actions/runs/46709191965)
 
 <details>
-<summary>Verified release checks — v0.5.0</summary>
+<summary>Verified release checks — v0.6.0</summary>
 
 | Check | Recorded result |
 |---|---|
-| Core CI | Passed on Linux, macOS and Windows, including packaged-source installation and installed CLI smoke |
-| Package Qualification | Source canary and enrolled official package passed on all three platforms |
-| Security | Audit and separate dependency policy checks passed on the released source |
-| Full Product Qualification | [Passed](https://github.com/cargo-ai/cargo-ai/actions/runs/39857311262); OpenAI, Anthropic, Gemini, xAI and Jev live checks passed; Mistral remains unverified after rate limiting |
-| Jev | Eight live Choice/Score journey cases passed using requested/returned `jev-1.13.0`, within the GitHub provider aggregate; eight requests, no retry |
-| Registry Installation | [Passed on Linux, macOS and Windows](https://github.com/cargo-ai/cargo-ai/actions/runs/39875868900); verified the published v0.5.0 crate and exact source |
-
-These checks describe published source `e8616a2` and bounded scenarios. Registry Installation ran from workflow revision `e8616a2` while explicitly verifying that published source; its badge uses that workflow revision. See [release evidence](./docs/testing-and-release-qualification.md#release-status) for source identities, provider limitations and historical results.
+| Source checks | [21/21 passed](https://github.com/cargo-ai/cargo-ai/releases/tag/v0.6.0#release-checks) on the released source. GitHub ran 18 checks. Generated agents, CLI installation and Animal Patrol passed on an isolated Apple Silicon Mac after [three hosted jobs could not start](https://github.com/cargo-ai/cargo-ai/actions/runs/46669270144/attempts/2). |
+| Live providers | OpenAI, Anthropic, Gemini, xAI and TypeSafe Jev passed. Optional Mistral was excluded from live testing for this release. |
+| Registry installation | Fresh installs of the published crate passed on [Linux](https://github.com/cargo-ai/cargo-ai/actions/runs/46709191965/job/142863685975) · [macOS](https://github.com/cargo-ai/cargo-ai/actions/runs/46709191965/job/142863685926) · [Windows](https://github.com/cargo-ai/cargo-ai/actions/runs/46709191965/job/142863685798). Each machine verified version 0.6.0, the source commit, Cargo invocation and a local action. |
 
 </details>
 
-[Release notes](https://github.com/cargo-ai/cargo-ai/releases/tag/v0.5.0) · [Documentation at v0.5.0](https://github.com/cargo-ai/cargo-ai/blob/v0.5.0/README.md) · [Release testing](./docs/testing-and-release-qualification.md#release-status)
+[Release notes](https://github.com/cargo-ai/cargo-ai/releases/tag/v0.6.0) · [Documentation at v0.6.0](https://github.com/cargo-ai/cargo-ai/tree/v0.6.0/docs) · [Release testing](./docs/testing-and-release-qualification.md#release-status)
 
-**New in 0.5.0:** the [application-interface milestone](./releases/0.5.0.md) adds opt-in machine contracts, portable actions, structured results and native role execution. The verified release links above identify this published source.
+**New in 0.6.0** — Choose a rolling window for local usage history and resume interrupted cloud analytics sync. Before upgrading a shared Cargo-AI Home, [read how to update the CLI and generated agents together](./releases/0.6.0.md#upgrade-binaries-that-share-a-home).
 
 Development status: [![Development CI](https://github.com/cargo-ai/cargo-ai/actions/workflows/development-ci.yml/badge.svg?branch=develop&event=push)](https://github.com/cargo-ai/cargo-ai/actions/workflows/development-ci.yml?query=branch%3Adevelop)
 
@@ -242,13 +236,11 @@ Runnable repository examples include [adder_test.json](./adder_test.json) and [w
 
 ## Releases
 
-The [release history](./releases/README.md) collects changes and upgrade guidance by version. [0.5.0](./releases/0.5.0.md) is the latest verified release, adding opt-in machine contracts, portable actions, structured results and native AI roles. It preserves the usage-attribution capabilities from [0.4.5](./releases/0.4.5.md) and the provider/media capabilities and limitations recorded in earlier releases. See [release status and verification](./docs/testing-and-release-qualification.md#release-status) for the published source and native installation evidence.
-
-The [0.6.0 upgrade notes](./releases/0.6.0.md) explain how to update the CLI and generated agents that share a Cargo-AI Home before the first tracked run migrates its usage database. They also cover optional local expiry and explicitly initiated cloud analytics sync.
+The [release history](./releases/README.md) lists changes and upgrade guidance by version. The [0.6.0 release notes](./releases/0.6.0.md) cover shared usage database migration, optional expiry, cloud sync and native build improvements. [Release verification](./docs/testing-and-release-qualification.md#release-status) records the published source and installation results.
 
 ## Project Status
 
-Cargo AI remains under active development. The top release badges describe the named checks attached to the released version; current `develop` status is labeled separately. Automatic Development CI provides focused feedback. On-demand Product Qualification combines full native Core CI, package lifecycles, required/enrolled hosted providers and security into one fail-closed summary. Each family is also independently runnable; see [Testing and Product Qualification](./docs/testing-and-release-qualification.md).
+Cargo AI remains under active development. The release badges link to the version’s source-verification evidence and registry-installation run. The Development CI badge tracks current `develop` builds. Automatic Development CI provides focused feedback. On-demand Product Qualification combines full native Core CI, package lifecycles, required/enrolled hosted providers and security into one fail-closed summary. Each family is also independently runnable; see [Testing and Product Qualification](./docs/testing-and-release-qualification.md).
 
 Scheduling is not built into Cargo AI today. Use an operating-system scheduler such as `cron` or Windows Task Scheduler when a local agent must run on a schedule.
 
