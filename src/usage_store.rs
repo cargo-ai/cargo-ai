@@ -536,8 +536,12 @@ mod tests {
             .unwrap();
         transaction.execute("DELETE FROM usage_events", []).unwrap();
         let start = std::time::Instant::now();
-        assert!(insert_event(&other, &event("blocked")).is_err());
+        assert_eq!(
+            insert_event(&other, &event("blocked")).unwrap_err(),
+            DATABASE_LOCKED_ERROR
+        );
         assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(other.is_autocommit());
         drop(transaction);
         assert_eq!(
             other
@@ -546,6 +550,16 @@ mod tests {
                 .unwrap(),
             1
         );
+        let saved: String = other
+            .query_row("SELECT record_json FROM usage_event_records", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&saved).unwrap(),
+            event("saved")
+        );
+        assert!(insert_event(&other, &event("blocked")).unwrap());
         drop(other);
         drop(db);
         fs::remove_dir_all(dir).unwrap();
@@ -553,11 +567,14 @@ mod tests {
 }
 
 #[cfg(test)]
+const DATABASE_LOCKED_ERROR: &str = "Usage database operation failed: database is locked";
+
+#[cfg(test)]
 fn open_or_busy_for_test(dir: &Path) -> Option<Connection> {
     match open_at(dir, true) {
         Ok(connection) => Some(connection.expect("a writable opener must return a database")),
         Err(error) => {
-            assert_eq!(error, "Usage database operation failed: database is locked");
+            assert_eq!(error, DATABASE_LOCKED_ERROR);
             None
         }
     }
@@ -634,8 +651,14 @@ mod failure_tests {
                     let Some(db) = open_or_busy_for_test(&dir) else {
                         return Some(event);
                     };
-                    insert_event(&db, &event).unwrap();
-                    None
+                    match insert_event(&db, &event) {
+                        Ok(true) => None,
+                        Ok(false) => panic!("a fresh event must be inserted"),
+                        Err(error) => {
+                            assert_eq!(error, DATABASE_LOCKED_ERROR);
+                            Some(event)
+                        }
+                    }
                 })
             })
             .collect();
@@ -645,15 +668,20 @@ mod failure_tests {
             .collect();
         assert!(
             attempts.iter().any(Option::is_none),
-            "one initializer must complete"
+            "at least one concurrent writer must insert its event"
         );
-        // Openers may exhaust their lock budget while another initializes.
-        // Retry only those openers once every concurrent attempt has settled.
+        // A first open or insert can exhaust its lock wait. Each deferred fact
+        // must still be new once all concurrent writers have finished.
         for event in attempts.into_iter().flatten() {
             let db = open_at(&dir, true).unwrap().unwrap();
-            insert_event(&db, &event).unwrap();
+            assert!(insert_event(&db, &event).unwrap());
         }
         let db = open_at(&dir, false).unwrap().unwrap();
+        assert_eq!(
+            db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
+                .unwrap(),
+            SCHEMA_VERSION
+        );
         assert_eq!(
             db.query_row("SELECT COUNT(*) FROM usage_events", [], |row| row
                 .get::<_, i64>(0))
