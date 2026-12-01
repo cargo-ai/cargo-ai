@@ -68,9 +68,13 @@ Artifacts retain compiler-reported dependency identities/features, installation 
 
 ## Release status
 
-### 0.6.0 preparation
+### 0.6.0 recorded results
 
-The [0.6.0 notes](../releases/0.6.0.md) describe the shared usage database migration, optional rolling history and resumable cloud sync. Qualification targets the integrated source commit. After publication, Registry Installation checks the published crate with a clean Cargo install on Linux, macOS and Windows. The latest recorded publication and installation results are for 0.5.0 below.
+On December 1, 2026, the published [cargo-ai 0.6.0 crate](https://crates.io/crates/cargo-ai/0.6.0) matched release commit `2bcf1ad8a2465ffd2c25d8538040a4c6d19a25cd` and SHA-256 `8f9448fad37aa17726c7e33a94c4e7b379d3788c031cd3327dfa1b55ba5da8b1`. The [release notes](../releases/0.6.0.md) explain the shared usage database upgrade.
+
+All 21 selected source checks passed. GitHub supplied 18 results. After three hosted Mac jobs could not start, the same generated-agent, CLI installation and Animal Patrol checks passed on an isolated Apple Silicon Mac. The [release evidence table](https://github.com/cargo-ai/cargo-ai/releases/tag/v0.6.0#release-checks) identifies each check and its venue. The [original hosted workflow](https://github.com/cargo-ai/cargo-ai/actions/runs/46669270144/attempts/2) retains the scheduling failures. Five live providers passed. Optional Mistral was excluded from that live run. The security audit and separate dependency-policy check passed.
+
+[Registry Installation](https://github.com/cargo-ai/cargo-ai/actions/runs/46709191965) passed on hosted Linux, macOS and Windows. Each job installed the latest crate from crates.io, checked its version, clean embedded source and archive checksum, then ran it both directly and through Cargo. All three completed a local action. The registry workflow ran at `2bcf1ad8a2465ffd2c25d8538040a4c6d19a25cd` and tested the published source above.
 
 ### 0.5.0 recorded results
 
