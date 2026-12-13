@@ -368,11 +368,38 @@ pub(super) fn root_page(
     limit: Option<usize>,
 ) -> Result<Vec<(i64, String)>, String> {
     let mut values = parameters(snapshot, None, args);
+    // With no filters, the first event for each root determines its place.
+    // Walk the sequence key in order and use the (root, sequence) index to
+    // reject repeats. Older databases need not have that index.
+    let first_page = limit.is_some()
+        && after_sequence == 0
+        && values[1..].iter().all(|value| *value == Parameter::Null)
+        && db
+            .pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
+            .map_err(db_error)?
+            == crate::usage_store::SCHEMA_VERSION;
     values.extend([
         Parameter::Integer(after_sequence),
         Parameter::Integer(limit.map_or(-1, |limit| limit as i64 + 1)),
     ]);
-    let mut statement = db.prepare(&format!("SELECT MIN(sequence) AS first_sequence,root_run_id FROM usage_event_records WHERE root_run_id IS NOT NULL AND {FILTER} GROUP BY root_run_id HAVING first_sequence>?9 ORDER BY first_sequence LIMIT ?10")).map_err(db_error)?;
+    let mut statement = if first_page {
+        db.prepare(
+            "SELECT e.sequence, e.root_run_id FROM usage_events AS e NOT INDEXED
+             WHERE e.sequence > ?9 AND e.sequence <= ?1 AND e.root_run_id IS NOT NULL
+               AND NOT EXISTS (
+                   SELECT 1 FROM usage_events AS prior
+                   WHERE prior.root_run_id = e.root_run_id AND prior.sequence < e.sequence
+               )
+             ORDER BY e.sequence LIMIT ?10",
+        )
+    } else {
+        db.prepare(&format!(
+            "SELECT MIN(sequence) AS first_sequence, root_run_id FROM usage_event_records
+             WHERE root_run_id IS NOT NULL AND {FILTER}
+             GROUP BY root_run_id HAVING first_sequence > ?9 ORDER BY first_sequence LIMIT ?10"
+        ))
+    }
+    .map_err(db_error)?;
     let rows = statement
         .query_map(params_from_iter(values), |row| {
             Ok((row.get(0)?, row.get(1)?))
