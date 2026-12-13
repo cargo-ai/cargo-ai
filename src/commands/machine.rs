@@ -364,7 +364,7 @@ async fn stop_operation(operation: &mut tokio::task::JoinHandle<Result<Value, Fa
     };
     let lanes_settled = settle_lanes().await;
     let swept = super::machine_process::terminate_all().is_ok();
-    first && settled && lanes_settled && swept
+    first && settled && lanes_settled && swept && crate::foreground_exec::cleanup_confirmed()
 }
 pub(crate) fn record_error(error: Failure) {
     crate::role_runtime::note_error(error.code);
@@ -776,10 +776,25 @@ pub(crate) async fn dispatch(matches: &ArgMatches) -> Option<i32> {
         .unwrap_or_else(|e| e.into_inner())
         .take()
         .unwrap();
+    if !crate::foreground_exec::cleanup_confirmed() {
+        result = result.and_then(|data| {
+            Err(Failure::new(
+                "cli.execution_incomplete",
+                "Foreground cleanup is unconfirmed. Check for remaining work before retrying.",
+            )
+            .with_data(data))
+        });
+    }
     let (mut data, error) = match result {
         Ok(data) => (data, None),
         Err(e) => (e.data.clone(), Some(e)),
     };
+    if !crate::foreground_exec::cleanup_confirmed() {
+        if !data.is_object() {
+            data = json!({});
+        }
+        data["owned_child_cleanup"] = json!("unconfirmed");
+    }
     // Cancellation and interrupted tasks bypass runtime_outcome. Preserve any
     // already validated root result without changing the terminal failure.
     if path == "run" && data.get("result").is_none() {

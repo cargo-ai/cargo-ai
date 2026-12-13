@@ -24,6 +24,18 @@ const BUILD_RERUN_PATHS: &[&str] = &[
 
 const TEMPLATE_SOURCES: &[TemplateSource] = &[
     TemplateSource {
+        destination: "src/foreground_exec.rs",
+        source: "src/foreground_exec.rs",
+    },
+    TemplateSource {
+        destination: "src/foreground_unix.rs",
+        source: "src/foreground_unix.rs",
+    },
+    TemplateSource {
+        destination: "src/foreground_windows.rs",
+        source: "src/foreground_windows.rs",
+    },
+    TemplateSource {
         destination: "src/credentials/access_continuity.rs",
         source: "../src/credentials/access_continuity.rs",
     },

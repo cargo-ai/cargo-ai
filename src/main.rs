@@ -24,6 +24,8 @@ mod definition_validation;
 use definition_validation::business_schema;
 #[path = "../templates/src/execution_policy.rs"]
 mod execution_policy;
+#[path = "../templates/src/foreground_exec.rs"]
+mod foreground_exec;
 mod generated_capabilities;
 #[cfg(test)]
 #[path = "generated_capabilities/record.rs"]

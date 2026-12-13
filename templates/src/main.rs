@@ -5,6 +5,7 @@ mod credentials;
 mod definition_validation;
 use definition_validation::business_schema;
 mod execution_policy;
+mod foreground_exec;
 mod role_contract;
 mod role_session;
 mod role_runtime;
@@ -4727,99 +4728,58 @@ async fn run_exec_step(
         action_runtime_timeout_message(action_name, runtime_budget, context.as_str())
     })?;
 
-    if let Some(output_variable) = step.output_variable.as_deref() {
-        let child = tokio::process::Command::new(program)
-            .args(&resolved_args)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|error| format!("{action_name}: failed to execute command: {error}."))?;
-
-        match tokio::time::timeout(remaining, child.wait_with_output()).await {
-            Ok(Ok(output)) if output.status.success() => {
-                emit_exec_output_lines(
-                    action_index,
-                    action_name,
-                    &output.stdout,
-                    &output.stderr,
-                    false,
-                );
-                let captured_output = String::from_utf8_lossy(&output.stdout)
-                    .trim_end_matches(['\r', '\n'])
-                    .to_string();
-                print_action_line(
-                    action_index,
-                    action_name,
-                    format!("stored exec output in variable '{}'.", output_variable).as_str(),
-                );
-                Ok(Some((output_variable.to_string(), captured_output)))
-            }
-            Ok(Ok(output)) => {
-                emit_exec_output_lines(
-                    action_index,
-                    action_name,
-                    &output.stdout,
-                    &output.stderr,
-                    true,
-                );
-                Err(format!(
-                    "Action '{}' exec step command '{}' exited with status {}.",
-                    action_name, program, output.status
-                ))
-            }
-            Ok(Err(error)) => Err(format!(
-                "Action '{}' exec step failed while waiting for command '{}': {}",
-                action_name, program, error
-            )),
-            Err(_) => Err(action_runtime_timeout_message(
+    let mut command = tokio::process::Command::new(program);
+    command.args(&resolved_args);
+    let child = crate::foreground_exec::spawn(&mut command, remaining).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::TimedOut {
+            action_runtime_timeout_message(
+                action_name,
+                runtime_budget,
+                &format!("before starting command '{}'", program),
+            )
+        } else {
+            format!("{action_name}: failed to execute command: {error}.")
+        }
+    })?;
+    let output = child.wait().await.map_err(|error| {
+        if error.kind() == std::io::ErrorKind::TimedOut {
+            action_runtime_timeout_message(
                 action_name,
                 runtime_budget,
                 &format!("while waiting for command '{}'", program),
-            )),
-        }
-    } else {
-        let child = tokio::process::Command::new(program)
-            .args(&resolved_args)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|error| format!("{action_name}: failed to execute command: {error}."))?;
-
-        match tokio::time::timeout(remaining, child.wait_with_output()).await {
-            Ok(Ok(output)) if output.status.success() => {
-                emit_exec_output_lines(
-                    action_index,
-                    action_name,
-                    &output.stdout,
-                    &output.stderr,
-                    true,
-                );
-                Ok(None)
-            }
-            Ok(Ok(output)) => {
-                emit_exec_output_lines(
-                    action_index,
-                    action_name,
-                    &output.stdout,
-                    &output.stderr,
-                    true,
-                );
-                Err(format!(
-                    "Action '{}' exec step command '{}' exited with status {}.",
-                    action_name, program, output.status
-                ))
-            }
-            Ok(Err(error)) => Err(format!(
+            )
+        } else {
+            format!(
                 "Action '{}' exec step failed while waiting for command '{}': {}",
                 action_name, program, error
-            )),
-            Err(_) => Err(action_runtime_timeout_message(
-                action_name,
-                runtime_budget,
-                &format!("while waiting for command '{}'", program),
-            )),
+            )
         }
+    })?;
+    let success = output.status.success();
+    emit_exec_output_lines(
+        action_index,
+        action_name,
+        &output.stdout,
+        &output.stderr,
+        !success || step.output_variable.is_none(),
+    );
+    if !success {
+        return Err(format!(
+            "Action '{}' exec step command '{}' exited with status {}.",
+            action_name, program, output.status
+        ));
     }
+    Ok(step.output_variable.as_deref().map(|output_variable| {
+        let captured_output = String::from_utf8_lossy(&output.stdout)
+            .trim_end_matches(['\r', '\n'])
+            .to_string();
+        print_action_line(
+            action_index,
+            action_name,
+            format!("stored exec output in variable '{}'.", output_variable).as_str(),
+        );
+        (output_variable.to_string(), captured_output)
+    }))
 }
 
 async fn run_tool_step(
