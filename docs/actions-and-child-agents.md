@@ -233,6 +233,8 @@ By default, a root and its descendants share these safety limits:
 - maximum child-agent depth: `5`, overridden by `--max-agent-depth`
 - total runtime budget: `600` seconds, overridden by `--max-runtime-in-sec`
 
+A timeout does not undo a file write, a request or any other effect. A local `exec` command can keep running after the human CLI or a standalone agent reports a timeout. Machine mode attempts to stop subprocesses in the group or job it owns. That cleanup cannot reach work that runs independently. Check what finished and whether anything is still running before you retry.
+
 A parent may capture whether a child succeeded or failed, but it cannot automatically merge or read the child's structured top-level result. Design an explicit external artifact or tool-mediated handoff if a later parent step needs child-produced data.
 
 Child-agent `usage_log` must be a non-empty relative path without `..`. Omit it to keep the root usage log. For installed package entrypoints, a relative child log resolves under that package alias's persistent `data/` root. Otherwise, an opted-in project uses its selected `[runtime] data_root`; without a selected project data root, local JSON and standalone binaries retain the current run directory behavior. This does not redirect an explicit top-level usage-log destination.
