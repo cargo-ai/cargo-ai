@@ -76,10 +76,15 @@ fn should_run_automatic_update_check(
     automatic_persistence_allowed && has_subcommand
 }
 
-// Initialize Tokio runtime macro
-// Executor: Responsible for polling and running to completion
+// The private Windows launcher must run before the application runtime.
+fn main() {
+    #[cfg(windows)]
+    crate::foreground_exec::dispatch_windows_helper();
+    run();
+}
+
 #[tokio::main]
-async fn main() {
+async fn run() {
     let cmd_args = args::build_cli();
     if let Some(exit) = commands::machine::dispatch(&cmd_args).await {
         if exit != 0 {

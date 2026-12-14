@@ -5,6 +5,9 @@ mod definition_validation;
 use definition_validation::business_schema;
 mod execution_policy;
 mod foreground_exec;
+#[cfg(windows)]
+#[doc(hidden)]
+pub use foreground_exec::dispatch_windows_helper;
 mod role_contract;
 mod role_session;
 mod role_runtime;
@@ -4748,7 +4751,7 @@ async fn run_exec_step(
 
     let mut command = tokio::process::Command::new(program);
     command.args(&resolved_args);
-    let child = crate::foreground_exec::spawn(&mut command, remaining).map_err(|error| {
+    let child = crate::foreground_exec::spawn(&mut command, remaining).await.map_err(|error| {
         if error.kind() == std::io::ErrorKind::TimedOut {
             action_runtime_timeout_message(
                 action_name,

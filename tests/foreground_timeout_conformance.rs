@@ -1,7 +1,15 @@
 //! Foreground lifetime across the CLI, application contract and emitted executable.
 //! Re-enter this test binary as a portable fixture. No shell or provider required.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+#[path = "support/foreground_comparison.rs"]
+mod foreground_comparison;
+#[cfg(windows)]
+#[path = "support/foreground_console.rs"]
+mod foreground_console;
 #[allow(dead_code)]
 mod support;
+#[cfg(windows)]
+use foreground_console::{private_console, send_control};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::Write;
@@ -16,10 +24,27 @@ const CHILD_ARGS: &[&str] = &["--exact", "command_fixture", "--nocapture"];
 
 #[test]
 fn command_fixture() {
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    if foreground_comparison::fixture() {
+        return;
+    }
     let Ok(mode) = std::env::var("FOREGROUND_TEST_MODE") else {
         return;
     };
-    if mode == "leaf" {
+    if mode == "independent" {
+        fs::write("independent-ready", b"ready").unwrap();
+        let start = Instant::now();
+        while !Path::new("release").exists() && start.elapsed() < Duration::from_secs(15) {
+            thread::sleep(Duration::from_millis(5));
+        }
+        if Path::new("release").exists() {
+            fs::write("independent-done", b"alive").unwrap();
+        }
+    } else if mode == "leaf" {
+        #[cfg(windows)]
+        if std::env::var_os("FOREGROUND_TEST_RESIST_INT").is_some() {
+            foreground_console::ignore_interrupt();
+        }
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         if std::env::var_os("FOREGROUND_TEST_RESIST_INT").is_some() {
             unsafe extern "C" {
@@ -38,6 +63,9 @@ fn command_fixture() {
         fs::write("done", line.trim()).unwrap();
         println!("visible answer");
     } else {
+        if mode == "breakaway" {
+            launch_independent_job();
+        }
         fs::write("started", std::process::id().to_string()).unwrap();
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args(CHILD_ARGS)
@@ -50,6 +78,36 @@ fn command_fixture() {
             // Return while the descendant still holds stdout and stderr.
             fs::write("early", b"exiting").unwrap();
         }
+    }
+}
+
+// This process explicitly leaves the foreground group or job. Keeping it
+// alive after loss of the caller is as important as stopping the attached leaf.
+fn launch_independent_job() {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args(CHILD_ARGS)
+        .env("FOREGROUND_TEST_MODE", "independent")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x01000000;
+        command.creation_flags(CREATE_BREAKAWAY_FROM_JOB);
+    }
+    let mut independent = command.spawn().unwrap();
+    let start = Instant::now();
+    while !Path::new("independent-ready").exists() {
+        assert!(independent.try_wait().unwrap().is_none());
+        assert!(start.elapsed() < Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(5));
     }
 }
 
@@ -223,33 +281,68 @@ fn lose_parent(f: &Fixture, name: &str, machine: bool, standalone: Option<&Path>
         serde_json::to_vec(&definition(true)).unwrap(),
     )
     .unwrap();
-    let mut child = run(f, &dir, machine, standalone, "lose-parent")
-        .spawn()
-        .unwrap();
+    // The machine interface deliberately disallows Windows job breakaway.
+    let independent = !cfg!(windows) || !machine;
+    let mode = if independent {
+        "breakaway"
+    } else {
+        "lose-parent"
+    };
+    let mut child = run(f, &dir, machine, standalone, mode).spawn().unwrap();
     wait_for_leaf(&mut child, &dir);
     child.kill().unwrap();
     assert!(!child.wait().unwrap().success());
+    if independent {
+        thread::sleep(Duration::from_secs(1));
+        fs::write(dir.join("release"), b"continue").unwrap();
+        let start = Instant::now();
+        while !dir.join("independent-done").exists() {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "{name}: independent work was stopped"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
     dir
 }
 
 #[test]
 fn deadline_stops_foreground_and_inherited_pipes() {
     let f = Fixture::new("foreground");
+    let app = hatch_fixture(&f);
+    check_deadlines(&f, &app);
+}
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+#[test]
+#[ignore = "requires the pinned native reference binary"]
+fn compare_native_foreground_cleanup() {
+    let f = Fixture::new("foreground-comparison");
+    let app = hatch_fixture(&f);
+    foreground_comparison::compare(&f, &app);
+}
+
+fn hatch_fixture(f: &Fixture) -> PathBuf {
     let source = serde_json::to_vec(&definition(true)).unwrap();
-    fs::write(f.root.join("definition.json"), &source).unwrap();
-    let output = cli(&f, &f.root)
+    fs::write(f.root.join("definition.json"), source).unwrap();
+    let output = cli(f, &f.root)
         .args(["hatch", "foreground_fixture", "--config", "definition.json"])
         .output()
         .unwrap();
     assert_success(&output, "build foreground fixture");
-    let app = f.root.join(format!(
+    f.root.join(format!(
         "foreground_fixture{}",
         std::env::consts::EXE_SUFFIX
-    ));
+    ))
+}
+
+fn check_deadlines(f: &Fixture, app: &Path) {
+    let source = serde_json::to_vec(&definition(true)).unwrap();
     for (name, machine, standalone) in [
         ("human", false, None),
         ("machine", true, None),
-        ("standalone", false, Some(app.as_path())),
+        ("standalone", false, Some(app)),
     ] {
         let mut trials: Vec<PathBuf> = vec![];
         for batch in 0..5 {
@@ -263,7 +356,7 @@ fn deadline_stops_foreground_and_inherited_pipes() {
                     serde_json::to_vec(&definition(index < 2)).unwrap(),
                 )
                 .unwrap();
-                let child = run(&f, &dir, machine, standalone, mode).spawn().unwrap();
+                let child = run(f, &dir, machine, standalone, mode).spawn().unwrap();
                 children.push((child, dir, mode));
             }
             for (mut child, dir, mode) in children {
@@ -295,8 +388,8 @@ fn deadline_stops_foreground_and_inherited_pipes() {
                 trials.push(dir);
             }
         }
-        let lost_parent = lose_parent(&f, name, machine, standalone);
-        let mut control = run(&f, &f.root, machine, standalone, "success")
+        let lost_parent = lose_parent(f, name, machine, standalone);
+        let mut control = run(f, &f.root, machine, standalone, "success")
             .stdin(Stdio::piped())
             .spawn()
             .unwrap();
@@ -314,12 +407,14 @@ fn deadline_stops_foreground_and_inherited_pipes() {
             fs::read_to_string(f.root.join("done")).unwrap(),
             "piped answer"
         );
+        #[cfg(windows)]
+        foreground_console::check_terminal(f, name, machine, standalone, &source);
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             use std::os::unix::process::ExitStatusExt;
             if !machine {
                 let terminal =
-                    terminal_control(run(&f, &f.root, machine, standalone, "success"), None);
+                    terminal_control(run(f, &f.root, machine, standalone, "success"), None);
                 assert_success(&terminal, "foreground keyboard access");
                 assert_eq!(
                     fs::read_to_string(f.root.join("done")).unwrap(),
@@ -330,7 +425,7 @@ fn deadline_stops_foreground_and_inherited_pipes() {
             fs::create_dir(&dir).unwrap();
             fs::write(dir.join("definition.json"), &source).unwrap();
             let result =
-                terminal_control(run(&f, &dir, machine, standalone, "interrupt"), Some(&dir));
+                terminal_control(run(f, &dir, machine, standalone, "interrupt"), Some(&dir));
             let text = output_text(&result);
             if machine {
                 assert_eq!(result.status.code(), Some(130), "{text}");

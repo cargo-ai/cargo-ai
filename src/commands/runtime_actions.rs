@@ -1638,17 +1638,19 @@ async fn run_exec_step(
     if let Some(context) = package_context {
         command.current_dir(context.package_data_root.as_path());
     }
-    let child = crate::foreground_exec::spawn(&mut command, remaining).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::TimedOut {
-            action_runtime_timeout_message(
-                action_name,
-                runtime_budget,
-                &format!("before starting command '{}'", program),
-            )
-        } else {
-            format!("{action_name}: failed to execute command: {error}.")
-        }
-    })?;
+    let child = crate::foreground_exec::spawn(&mut command, remaining)
+        .await
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::TimedOut {
+                action_runtime_timeout_message(
+                    action_name,
+                    runtime_budget,
+                    &format!("before starting command '{}'", program),
+                )
+            } else {
+                format!("{action_name}: failed to execute command: {error}.")
+            }
+        })?;
     let output = child.wait().await.map_err(|error| {
         if error.kind() == std::io::ErrorKind::TimedOut {
             action_runtime_timeout_message(

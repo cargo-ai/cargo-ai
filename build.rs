@@ -32,6 +32,10 @@ const TEMPLATE_SOURCES: &[TemplateSource] = &[
         source: "src/foreground_unix.rs",
     },
     TemplateSource {
+        destination: "src/foreground_windows_helper.rs",
+        source: "src/foreground_windows_helper.rs",
+    },
+    TemplateSource {
         destination: "src/foreground_windows.rs",
         source: "src/foreground_windows.rs",
     },

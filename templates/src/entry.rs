@@ -30,6 +30,10 @@ fn agent_identity() -> AgentIdentity {
 }
 
 fn main() {
+    #[cfg(all(windows, not(test)))]
+    agent_runtime::dispatch_windows_helper();
+    #[cfg(all(windows, test))]
+    crate::foreground_exec::dispatch_windows_helper();
     let cmd_args = args::build_cli();
     let data = agent_data();
     execute(cmd_args, agent_identity(), data);

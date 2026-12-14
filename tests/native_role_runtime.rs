@@ -21,6 +21,7 @@ const WAV: &[u8] = b"RIFF\x26\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x0
 struct Provider {
     url: String,
     requests: Arc<Mutex<Vec<(String, Value)>>>,
+    #[cfg(unix)]
     rejected_voice: Arc<Mutex<Option<String>>>,
     stop: mpsc::Sender<()>,
     worker: Option<thread::JoinHandle<()>>,
@@ -110,11 +111,13 @@ impl Provider {
         Self {
             url,
             requests,
+            #[cfg(unix)]
             rejected_voice,
             stop,
             worker: Some(worker),
         }
     }
+    #[cfg(unix)]
     fn reject_voice(&self, voice: Option<&str>) {
         *self.rejected_voice.lock().unwrap() = voice.map(str::to_owned);
     }
@@ -494,6 +497,7 @@ enum Control {
     DenyAfter(usize),
     EofAfter(usize),
     OverlapChildren,
+    #[cfg(unix)]
     OverlapAudio,
 }
 struct Run {
@@ -580,6 +584,7 @@ fn invoke_reference_in_dir(
                 if let Some(value) = value.filter(|v| v["protocol"] == "cargo_ai_native_role") {
                     if value["type"] == "admit" {
                         let permit_id = format!("permit-{admitted}");
+                        #[cfg(unix)]
                         if matches!(control, Control::OverlapAudio)
                             && value["boundary"]["call_site"] == "dynamic-speech"
                         {
@@ -620,9 +625,9 @@ fn invoke_reference_in_dir(
                             }
                         }
                         let allowed = match control {
-                            Control::Allow | Control::OverlapChildren | Control::OverlapAudio => {
-                                true
-                            }
+                            Control::Allow | Control::OverlapChildren => true,
+                            #[cfg(unix)]
+                            Control::OverlapAudio => true,
                             Control::DenyAfter(n) | Control::EofAfter(n) => admitted < n,
                         };
                         if !allowed && matches!(control, Control::EofAfter(_)) {
@@ -649,6 +654,7 @@ fn invoke_reference_in_dir(
     if matches!(control, Control::OverlapChildren) {
         assert!(overlapped, "both identical child sources must be live before either provider admission completes: {frames:?}");
     }
+    #[cfg(unix)]
     if matches!(control, Control::OverlapAudio) {
         assert!(overlapped, "three audio occurrences at the same source site must await admission together: {frames:?}");
     }

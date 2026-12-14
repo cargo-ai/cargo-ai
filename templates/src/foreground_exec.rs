@@ -13,6 +13,12 @@ mod platform;
 #[path = "foreground_windows.rs"]
 mod platform;
 
+#[cfg(windows)]
+#[doc(hidden)]
+pub fn dispatch_windows_helper() {
+    platform::dispatch_helper();
+}
+
 #[cfg(cargo_ai_cli)]
 static CANCEL: tokio::sync::Notify = tokio::sync::Notify::const_new();
 #[cfg(cargo_ai_cli)]
@@ -51,13 +57,16 @@ fn canceled() -> bool {
     false
 }
 
-pub(crate) fn spawn(command: &mut Command, remaining: Duration) -> io::Result<Foreground> {
+pub(crate) async fn spawn(command: &mut Command, remaining: Duration) -> io::Result<Foreground> {
     let deadline = Instant::now() + remaining;
     if canceled() {
         return Err(io::ErrorKind::Interrupted.into());
     }
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(unix)]
     let spawned = platform::spawn(command, deadline);
+    #[cfg(windows)]
+    let spawned = platform::spawn(command, deadline).await;
     #[cfg(cargo_ai_cli)]
     let spawned = spawned.inspect_err(|error| {
         if crate::commands::machine::selected() && error.kind() == io::ErrorKind::TimedOut {
