@@ -232,8 +232,20 @@ const TEMPLATE_SOURCES: &[TemplateSource] = &[
         source: "src/runtime_data.rs",
     },
     TemplateSource {
-        destination: "src/main.rs",
+        destination: "src/runtime.rs",
         source: "src/main.rs",
+    },
+    TemplateSource {
+        destination: "src/main.rs",
+        source: "src/entry.rs",
+    },
+    TemplateSource {
+        destination: "runtime/LICENSE",
+        source: "../LICENSE",
+    },
+    TemplateSource {
+        destination: "runtime/build.rs",
+        source: "runtime_build.rs",
     },
     TemplateSource {
         destination: "src/args.rs",

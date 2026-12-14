@@ -308,7 +308,7 @@ pub fn run_agent_codegen(rerun_paths: &[&str]) -> Result<(), BuildError> {
 #[allow(dead_code)]
 pub fn run_agent_codegen_with_build_provenance() -> Result<(), BuildError> {
     let cfg_text = read_agent_config_text()?;
-    let generated_code = generate_agent_model_from_str(&cfg_text)?;
+    let (model, values) = generate_agent_parts(&cfg_text)?;
     let provenance_code = generate_agent_build_provenance_source_with_values(
         &cfg_text,
         &current_target_triple()?,
@@ -316,7 +316,14 @@ pub fn run_agent_codegen_with_build_provenance() -> Result<(), BuildError> {
         &current_build_timestamp_utc()?,
     )?;
 
-    write_out_file("agent_model.rs", &generated_code)?;
+    // Do not link a stale model to a fresh provenance record, even if a
+    // retained project was rebuilt with an incorrect reuse environment.
+    let digest: [u8; 32] = Sha256::digest(model.as_bytes()).into();
+    let provenance_code = format!(
+        "{provenance_code}\nconst _: () = assert!(matches!(agent_runtime::MODEL_DIGEST, {digest:?}), \"agent model changed during compilation\");\n"
+    );
+    write_out_file("agent_model.rs", &model)?;
+    write_out_file("agent_values.rs", &values)?;
     write_out_file("agent_build_provenance.rs", &provenance_code)?;
     Ok(())
 }
@@ -4442,6 +4449,19 @@ fn render_tool_param_value(value: &ToolParamValue) -> String {
 }
 
 fn render_agent_model(config: &AgentConfig) -> String {
+    let (model, values) = render_agent_parts(config);
+    model + &values
+}
+
+/// The typed model is reusable across agents with different actions, inputs
+/// and defaults. Keep the data constructors in each agent's own executable.
+#[allow(dead_code)]
+pub fn generate_agent_parts(json_str: &str) -> Result<(String, String), BuildError> {
+    let (_, config) = parse_and_validate_agent_config(json_str)?;
+    Ok(render_agent_parts(&config))
+}
+
+fn render_agent_parts(config: &AgentConfig) -> (String, String) {
     let mut struct_fields = String::new();
     let mut validation_calls = String::new();
     let mut schema_metadata_calls = String::new();
@@ -4856,7 +4876,7 @@ fn render_agent_model(config: &AgentConfig) -> String {
         "        Ok(())"
     };
 
-    format!(
+    let model = format!(
         r##"
 use schemars::{{JsonSchema, schema_for}};
 use serde_json;
@@ -4906,9 +4926,6 @@ impl Input {{
     }}
 }}
 
-pub fn inputs() -> Vec<Input> {{
-    vec![{input_list}]
-}}
 
 pub fn has_output_schema_properties() -> bool {{
     {has_output_schema_properties}
@@ -4928,9 +4945,6 @@ pub enum ActionExecutionMode {{
     Parallel,
 }}
 
-pub fn action_execution() -> ActionExecutionMode {{
-    {action_execution}
-}}
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub enum RuntimeVarType {{
@@ -4942,14 +4956,11 @@ pub enum RuntimeVarType {{
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct RuntimeVarSpec {{
-    name: String,
-    field_type: RuntimeVarType,
-    default_value: Option<serde_json::Value>,
+    pub name: String,
+    pub field_type: RuntimeVarType,
+    pub default_value: Option<serde_json::Value>,
 }}
 
-pub fn runtime_var_specs() -> Vec<RuntimeVarSpec> {{
-    vec![{runtime_var_specs_code}]
-}}
 
 /// JSON Schema that defines the expected LLM output structure.
 /// Derived from the `Output` struct to ensure single source of truth.
@@ -5001,8 +5012,8 @@ pub enum ActionInputOverrideValue {{
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ActionInputOverride {{
-    name: String,
-    value: ActionInputOverrideValue,
+    pub name: String,
+    pub value: ActionInputOverrideValue,
 }}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -5013,8 +5024,8 @@ pub enum ActionRunVarValue {{
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ActionRunVar {{
-    name: String,
-    value: ActionRunVarValue,
+    pub name: String,
+    pub value: ActionRunVarValue,
 }}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -5039,38 +5050,38 @@ pub enum ActionInputMode {{
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct RunStep {{
-    kind: String,
-    program: Option<String>,
-    model: Option<RunArg>,
-    profile: Option<RunArg>,
-    thinking: Option<crate::providers::thinking::ThinkingSetting<RunArg>>,
-    voice: Option<RunArg>,
+    pub kind: String,
+    pub program: Option<String>,
+    pub model: Option<RunArg>,
+    pub profile: Option<RunArg>,
+    pub thinking: Option<crate::providers::thinking::ThinkingSetting<RunArg>>,
+    pub voice: Option<RunArg>,
     #[serde(default)]
-    request_choices: Option<serde_json::Value>,
-    audio_path: Option<RunArg>,
-    output_variable: Option<String>,
-    status_variable: Option<String>,
-    error_variable: Option<String>,
-    failure_mode: Option<FailureMode>,
-    when: Option<serde_json::Value>,
-    args: Vec<RunArg>,
-    prompt: Option<Vec<RunArg>>,
-    path: Option<Vec<RunArg>>,
-    subject: Option<Vec<RunArg>>,
-    text: Option<Vec<RunArg>>,
-    agent: Option<String>,
-    usage_log: Option<String>,
-    tool_name: Option<String>,
-    tool_params: std::collections::BTreeMap<String, ToolParamValue>,
-    run_vars: Option<Vec<ActionRunVar>>,
-    input_overrides: Option<Vec<ActionInputOverride>>,
-    inputs: Option<Vec<ActionInput>>,
-    reference_images: Option<Vec<GenerateImageReference>>,
-    input_mode: Option<ActionInputMode>,
-    ignore_tools: bool,
+    pub request_choices: Option<serde_json::Value>,
+    pub audio_path: Option<RunArg>,
+    pub output_variable: Option<String>,
+    pub status_variable: Option<String>,
+    pub error_variable: Option<String>,
+    pub failure_mode: Option<FailureMode>,
+    pub when: Option<serde_json::Value>,
+    pub args: Vec<RunArg>,
+    pub prompt: Option<Vec<RunArg>>,
+    pub path: Option<Vec<RunArg>>,
+    pub subject: Option<Vec<RunArg>>,
+    pub text: Option<Vec<RunArg>>,
+    pub agent: Option<String>,
+    pub usage_log: Option<String>,
+    pub tool_name: Option<String>,
+    pub tool_params: std::collections::BTreeMap<String, ToolParamValue>,
+    pub run_vars: Option<Vec<ActionRunVar>>,
+    pub input_overrides: Option<Vec<ActionInputOverride>>,
+    pub inputs: Option<Vec<ActionInput>>,
+    pub reference_images: Option<Vec<GenerateImageReference>>,
+    pub input_mode: Option<ActionInputMode>,
+    pub ignore_tools: bool,
     #[serde(default)]
-    produces_result: bool,
-    platforms: Option<Vec<String>>,
+    pub produces_result: bool,
+    pub platforms: Option<Vec<String>>,
 }}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -5081,26 +5092,39 @@ pub enum RunArg {{
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Action {{
-    name: String,
-    logic: serde_json::Value,
-    run: Vec<RunStep>,
+    pub name: String,
+    pub logic: serde_json::Value,
+    pub run: Vec<RunStep>,
+}}
+
+"##,
+        struct_fields = struct_fields,
+        validation_calls = validation_calls,
+        validation_helpers = validation_helpers,
+        schema_metadata_apply = schema_metadata_apply,
+        schema_metadata_helpers = schema_metadata_helpers,
+    );
+    let values = format!(
+        r##"
+pub fn inputs() -> Vec<Input> {{
+    vec![{input_list}]
+}}
+
+pub fn action_execution() -> ActionExecutionMode {{
+    {action_execution}
+}}
+
+pub fn runtime_var_specs() -> Vec<RuntimeVarSpec> {{
+    vec![{runtime_var_specs_code}]
 }}
 
 pub fn actions() -> Vec<Action> {{
     vec![
 {action_code}    ]
 }}
-"##,
-        struct_fields = struct_fields,
-        validation_calls = validation_calls,
-        validation_helpers = validation_helpers,
-        input_list = input_list,
-        schema_metadata_apply = schema_metadata_apply,
-        schema_metadata_helpers = schema_metadata_helpers,
-        runtime_var_specs_code = runtime_var_specs_code,
-        action_execution = action_execution,
-        action_code = action_code
-    )
+"##
+    );
+    (model, values)
 }
 
 fn render_validation_helpers() -> String {

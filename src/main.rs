@@ -65,6 +65,10 @@ use std::process;
 include!(concat!(env!("OUT_DIR"), "/agent_model.rs"));
 include!(concat!(env!("OUT_DIR"), "/cli_run_runtime_capabilities.rs"));
 
+fn executable_revision() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
 fn should_run_automatic_update_check(
     automatic_persistence_allowed: bool,
     has_subcommand: bool,

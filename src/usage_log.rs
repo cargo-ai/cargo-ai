@@ -518,7 +518,7 @@ impl UsageLogContext {
             .agent
             .as_ref()
             .and_then(|agent| agent["runtime_version"].as_str())
-            .unwrap_or(env!("CARGO_PKG_VERSION")));
+            .unwrap_or(crate::executable_revision()));
         if let Some(revision) = self.agent.as_ref().and_then(|agent| {
             agent["package_revision"]
                 .as_str()

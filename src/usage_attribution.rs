@@ -428,7 +428,7 @@ fn runtime(
             RuntimeKind::Cli => "cli",
             RuntimeKind::Generated => "generated",
         },
-        version: version.unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string()),
+        version: version.unwrap_or_else(|| crate::executable_revision().to_string()),
         build_target: build_target(),
         executable_path: executable.map(|path| path.to_string_lossy().into_owned()),
         executable_sha256: digest,

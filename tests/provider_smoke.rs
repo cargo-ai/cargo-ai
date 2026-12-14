@@ -2180,6 +2180,59 @@ fn custody_command_output(command: &mut Command, label: &'static str) -> Output 
     }
 }
 
+// Exercise a normal release binary. A unit test compiled into the application
+// sees the application's Cargo variables even when library code would not.
+fn check_rebuilt_package_revision(workspace: &Path, target: &str, name: &str) {
+    let fixture = Fixture::new();
+    let manifest = workspace.join("Cargo.toml");
+    let original = fs::read_to_string(&manifest).unwrap();
+    let generator = env!("CARGO_PKG_VERSION");
+    let revision = format!("{generator}-local");
+    let edited = original.replacen(
+        &format!("version = \"{generator}\""),
+        &format!("version = \"{revision}\""),
+        1,
+    );
+    assert_ne!(original, edited);
+    fs::write(&manifest, edited).unwrap();
+    let build = fixture
+        .isolated_command("cargo")
+        .current_dir(workspace)
+        .args(["build", "--offline", "--release", "--target", target])
+        .output()
+        .unwrap();
+    assert_warning_free_build(&build, "retained project");
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let binary = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    let detached = fixture.root.join(&binary);
+    fs::copy(
+        workspace
+            .join("target")
+            .join(target)
+            .join("release")
+            .join(binary),
+        &detached,
+    )
+    .unwrap();
+    let mock = MockServer::success();
+    let output = fixture
+        .isolated_command(&detached)
+        .args(run_args(&fixture, &mock.url))
+        .output()
+        .unwrap();
+    assert_success(&output, &mock.finish(), &fixture.usage);
+    let log = fs::read_to_string(&fixture.usage).unwrap();
+    for line in log.lines() {
+        let event: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(event["package_revision"], revision);
+        assert_eq!(event["runtime_version"], generator);
+    }
+}
+
 fn generated_usage_custody_case(fixture: &Fixture) {
     let name = "usage_custody_smoke";
     eprintln!("generated-provider usage-custody: hatch-started");
@@ -2279,20 +2332,20 @@ fn generated_usage_custody_case(fixture: &Fixture) {
     };
     eprintln!("Emitted usage upload production main SHA256: {production_main_sha256:x}");
     for file in [
-        "src/usage_analytics.rs",
-        "src/usage_analytics/contract.rs",
-        "src/usage_analytics/events.rs",
-        "src/usage_analytics/elastic.rs",
-        "src/usage_analytics/sync_job.rs",
-        "src/usage_analytics/queue.rs",
-        "src/usage_analytics/local_queue.rs",
-        "src/usage_analytics/transport.rs",
-        "src/usage_analytics/scheduler.rs",
-        "src/usage_store.rs",
-        "src/usage_store/retention.rs",
-        "src/usage_store/schema.rs",
-        "src/usage_store/codec.rs",
-        "src/usage_log.rs",
+        "runtime/src/usage_analytics.rs",
+        "runtime/src/usage_analytics/contract.rs",
+        "runtime/src/usage_analytics/events.rs",
+        "runtime/src/usage_analytics/elastic.rs",
+        "runtime/src/usage_analytics/sync_job.rs",
+        "runtime/src/usage_analytics/queue.rs",
+        "runtime/src/usage_analytics/local_queue.rs",
+        "runtime/src/usage_analytics/transport.rs",
+        "runtime/src/usage_analytics/scheduler.rs",
+        "runtime/src/usage_store.rs",
+        "runtime/src/usage_store/retention.rs",
+        "runtime/src/usage_store/schema.rs",
+        "runtime/src/usage_store/codec.rs",
+        "runtime/src/usage_log.rs",
     ] {
         eprintln!(
             "Emitted usage upload {file} SHA256: {:x}",
@@ -2321,6 +2374,8 @@ fn generated_usage_custody_case(fixture: &Fixture) {
     eprintln!(
         "Actual emitted release runtime: local-only maintenance, explicit V2 compressed upload/retry, independent raw retention, and scheduler wake/cancel passed"
     );
+    fs::write(&main, source).unwrap();
+    check_rebuilt_package_revision(&workspace, &target, name);
 }
 
 #[test]

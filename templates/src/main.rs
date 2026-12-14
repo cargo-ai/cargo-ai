@@ -1,4 +1,3 @@
-mod args;
 mod config;
 mod credentials;
 #[path = "../definition_validation.rs"]
@@ -11,8 +10,9 @@ mod role_session;
 mod role_runtime;
 mod role_transport;
 mod role_child;
-mod generated_capabilities;
+pub mod generated_capabilities;
 mod providers;
+pub use providers::thinking::ThinkingSetting;
 mod result_capture;
 mod runtime_data;
 mod runtime_media;
@@ -1730,7 +1730,7 @@ fn using_line_url(provider: ProviderKind, url: &str) -> Option<String> {
     providers::provider_url_origin(trimmed)
 }
 
-fn generated_usage_agent_info() -> serde_json::Value {
+fn generated_usage_agent_info(identity: AgentIdentity) -> serde_json::Value {
     let artifact = std::env::current_exe()
         .ok()
         .map(|path| path.display().to_string());
@@ -1741,16 +1741,16 @@ fn generated_usage_agent_info() -> serde_json::Value {
 
     serde_json::json!({
         "source": "hatched_agent",
-        "definition_sha256": AGENT_DEFINITION_SHA256,
-        "runtime_version": GENERATED_BY_CARGO_AI_VERSION,
-        "package_revision": env!("CARGO_PKG_VERSION"),
+        "definition_sha256": identity.definition_sha256,
+        "runtime_version": identity.generator,
+        "package_revision": identity.package_revision,
         "artifact": artifact,
         "name": name,
         "generated": true,
     })
 }
 
-fn generated_attribution_input() -> usage_attribution::AttributionInput {
+fn generated_attribution_input(identity: AgentIdentity) -> usage_attribution::AttributionInput {
     let package_root = std::env::current_exe().ok().and_then(|executable| {
         maybe_find_project_root(executable.as_path())
             .ok()
@@ -1758,17 +1758,17 @@ fn generated_attribution_input() -> usage_attribution::AttributionInput {
             .or_else(|| executable.parent().map(Path::to_path_buf))
     });
     usage_attribution::AttributionInput {
-        authored_package_id: PORTABLE_PACKAGE_ID.map(str::to_string),
-        hosted_source_id: PORTABLE_HOSTED_SOURCE_ID.map(str::to_string),
-        package_version: PORTABLE_PACKAGE_VERSION.map(str::to_string),
-        hosted_version_id: PORTABLE_HOSTED_VERSION_ID.map(str::to_string),
+        authored_package_id: identity.package_id.map(str::to_string),
+        hosted_source_id: identity.hosted_source_id.map(str::to_string),
+        package_version: identity.package_version.map(str::to_string),
+        hosted_version_id: identity.hosted_version_id.map(str::to_string),
         package_root,
-        agent_key: PORTABLE_AGENT_KEY.map(str::to_string),
-        definition_hash: Some(AGENT_DEFINITION_SHA256.to_string()),
+        agent_key: identity.agent_key.map(str::to_string),
+        definition_hash: Some(identity.definition_sha256.to_string()),
         workspace: Some(usage_attribution::capture_workspace()),
         runtime_kind: usage_attribution::RuntimeKind::Generated,
-        runtime_version: Some(GENERATED_BY_CARGO_AI_VERSION.to_string()),
-        generator_version: Some(GENERATED_BY_CARGO_AI_VERSION.to_string()),
+        runtime_version: Some(identity.generator.to_string()),
+        generator_version: Some(identity.generator.to_string()),
         ..Default::default()
     }
 }
@@ -2866,8 +2866,7 @@ fn collect_flagged_inputs(cmd_args: &clap::ArgMatches, id: &str) -> Vec<(usize, 
     }
 }
 
-fn resolved_named_inputs_for_run(cmd_args: &clap::ArgMatches) -> Result<Vec<Input>, String> {
-    let mut named_inputs = inputs();
+fn resolved_named_inputs_for_run(cmd_args: &clap::ArgMatches, mut named_inputs: Vec<Input>) -> Result<Vec<Input>, String> {
 
     for raw_assignment in cmd_args
         .get_many::<String>("input_override")
@@ -3029,12 +3028,6 @@ fn resolved_action_execution_override_for_run(
     }
 }
 
-fn effective_action_execution_for_run(
-    action_execution_override: Option<ActionExecutionMode>,
-) -> ActionExecutionMode {
-    action_execution_override.unwrap_or_else(action_execution)
-}
-
 fn resolved_render_mode_for_run(
     cmd_args: &clap::ArgMatches,
 ) -> Result<RequestedActionRenderMode, String> {
@@ -3084,12 +3077,6 @@ fn empty_action_only_output() -> Result<Output, String> {
     serde_json::from_value(serde_json::json!({})).map_err(|error| {
         format!("Internal error: failed to initialize action-only output placeholder: {error}")
     })
-}
-
-fn resolved_runtime_vars_for_run(
-    cmd_args: &clap::ArgMatches,
-) -> Result<serde_json::Map<String, serde_json::Value>, String> {
-    resolve_runtime_vars_from_specs(cmd_args, &runtime_var_specs())
 }
 
 fn resolve_runtime_vars_from_specs(
@@ -3216,11 +3203,42 @@ fn parse_runtime_var_value(
     }
 }
 
-// Initialize Tokio runtime macro
+/// Values that belong to the executable, even when its definition is unchanged.
+#[derive(Clone, Copy)]
+pub struct AgentIdentity {
+    pub definition_sha256: &'static str,
+    pub generator: &'static str,
+    pub package_revision: &'static str,
+    pub package_id: Option<&'static str>,
+    pub hosted_source_id: Option<&'static str>,
+    pub package_version: Option<&'static str>,
+    pub hosted_version_id: Option<&'static str>,
+    pub agent_key: Option<&'static str>,
+}
+
+/// Preserve lazy construction of the agent's data after CLI validation.
+#[derive(Clone, Copy)]
+pub struct AgentData {
+    pub inputs: fn() -> Vec<Input>,
+    pub runtime_var_specs: fn() -> Vec<RuntimeVarSpec>,
+    pub actions: fn() -> Vec<Action>,
+    pub action_execution: fn() -> ActionExecutionMode,
+}
+
+// A standalone executable has one package revision, shared by all its
+// workers. The private library's own Cargo version can differ after an edit.
+static EXECUTABLE_REVISION: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+fn executable_revision() -> &'static str {
+    // Generated unit tests run inside the app crate without starting main.
+    #[cfg(test)]
+    EXECUTABLE_REVISION.get_or_init(|| env!("CARGO_PKG_VERSION"));
+    EXECUTABLE_REVISION.get().copied().expect("missing app revision")
+}
+
 #[tokio::main]
-async fn main() {
-    // Generation inserts provenance command dispatch after argument parsing.
-    let cmd_args = args::build_cli();
+pub async fn execute(cmd_args: clap::ArgMatches, identity: AgentIdentity, data: AgentData) {
+    EXECUTABLE_REVISION.set(identity.package_revision).expect("duplicate app entry");
     if cmd_args.get_flag("native_role_child") {
         match role_transport::native_child_start() {
             Ok(context)=>{
@@ -3229,12 +3247,12 @@ async fn main() {
                     cmd_args.get_one::<String>("model").map(String::as_str),
                     runtime_thinking::invocation_setting(&cmd_args).as_ref(),
                 ) { Ok(context) => context, Err(error) => {eprintln!("{error}");context.scope(async {let _=role_runtime::finish_native(false);}).await;std::process::exit(1);} };
-                context.scope(async{usage_analytics::scheduler::scope(run_with_matches(cmd_args)).await;let _=role_runtime::finish_native(true);}).await;return;
+                context.scope(async{usage_analytics::scheduler::scope(run_with_matches(cmd_args, identity, data)).await;let _=role_runtime::finish_native(true);}).await;return;
             },
             Err(error)=>{eprintln!("{error}");std::process::exit(1);},
         }
     }
-    match execution_policy::scope_inherited(Box::pin(usage_analytics::scheduler::scope(run_with_matches(cmd_args)))).await {
+    match execution_policy::scope_inherited(Box::pin(usage_analytics::scheduler::scope(run_with_matches(cmd_args, identity, data)))).await {
         Ok(()) => {}
         Err(error) => {
             eprintln!("❌ {error}");
@@ -3243,7 +3261,7 @@ async fn main() {
     }
 }
 
-async fn run_with_matches(cmd_args: clap::ArgMatches) {
+async fn run_with_matches(cmd_args: clap::ArgMatches, identity: AgentIdentity, data: AgentData) {
     if result_declaration()
         .as_ref()
         .and_then(|d| d.get("artifact_scopes"))
@@ -3495,7 +3513,7 @@ async fn run_with_matches(cmd_args: clap::ArgMatches) {
         }
     }
 
-    let named_inputs = match resolved_named_inputs_for_run(&cmd_args) {
+    let named_inputs = match resolved_named_inputs_for_run(&cmd_args, (data.inputs)()) {
         Ok(named_inputs) => named_inputs,
         Err(error) => {
             eprintln!("❌ {error}");
@@ -3509,7 +3527,7 @@ async fn run_with_matches(cmd_args: clap::ArgMatches) {
             exit_failure!();
         }
     };
-    let runtime_vars = match resolved_runtime_vars_for_run(&cmd_args) {
+    let runtime_vars = match resolve_runtime_vars_from_specs(&cmd_args, &(data.runtime_var_specs)()) {
         Ok(runtime_vars) => runtime_vars,
         Err(error) => {
             eprintln!("❌ {error}");
@@ -3530,21 +3548,21 @@ async fn run_with_matches(cmd_args: clap::ArgMatches) {
             exit_failure!();
         }
     };
-    let effective_action_execution = effective_action_execution_for_run(action_execution_override);
+    let effective_action_execution = action_execution_override.unwrap_or_else(data.action_execution);
     let has_output_schema_properties = has_output_schema_properties();
-    let actions = actions();
+    let actions = (data.actions)();
     let ignore_tools = cmd_args.get_flag("ignore_tools");
     let tool_resolver = Arc::new(
         ToolResolver::new(project_root.clone(), current_tool_target_triple())
             .with_bundled_root(bundled_tools_root_from_executable()),
     );
     let usage_log_arg = cmd_args.get_one::<String>("usage_log").map(String::as_str);
-    let usage_agent_info = generated_usage_agent_info();
+    let usage_agent_info = generated_usage_agent_info(identity);
     let usage_log_setup = match usage_log::UsageLogContext::from_runtime_with_attribution(
         usage_log_arg,
         current_agent_action_depth(),
         Some(usage_agent_info),
-        generated_attribution_input(),
+        generated_attribution_input(identity),
     ) {
         Ok(setup) => setup,
         Err(error) => {
