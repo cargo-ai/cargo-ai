@@ -365,9 +365,82 @@ fn report(label: &str, trigger: Trigger, result: &Observation) {
     );
 }
 
+const HOSTED_MAC_LIMIT: Duration = Duration::from_millis(100);
+
+fn hosted_mac(os: &str, actions: Option<&str>, environment: Option<&str>) -> bool {
+    os == "macos" && actions == Some("true") && environment == Some("github-hosted")
+}
+
+fn check_time(
+    label: &str,
+    elapsed: Option<Duration>,
+    reference: Option<Duration>,
+    hosted: bool,
+    failures: &mut Vec<String>,
+) {
+    // Hosted Mac observations have an absolute ceiling, even for owner loss
+    // and the resistant leaf. Keep the matched reference differences visible.
+    let limit = if hosted {
+        if let (Some(time), Some(bound)) = (elapsed, reference) {
+            eprintln!(
+                "{label}: stop {time:?}, reference bound {bound:?}, within={}",
+                time <= bound
+            );
+        }
+        HOSTED_MAC_LIMIT
+    } else if let Some(bound) = reference {
+        bound
+    } else {
+        return;
+    };
+    if elapsed.is_none_or(|time| time > limit) {
+        failures.push(format!(
+            "{label}: expected a stop within {limit:?}, observed {elapsed:?}"
+        ));
+    }
+}
+
+#[test]
+fn hosted_limit_is_scoped_and_requires_complete_observations() {
+    let github = Some("github-hosted");
+    assert!(hosted_mac("macos", Some("true"), github));
+    assert!(!hosted_mac("macos", None, github));
+    assert!(!hosted_mac("macos", Some("true"), None));
+    assert!(!hosted_mac("macos", Some("true"), Some("self-hosted")));
+    for os in ["linux", "windows"] {
+        assert!(!hosted_mac(os, Some("true"), github));
+    }
+    let accepted = |elapsed, reference, hosted| {
+        let mut failures = vec![];
+        check_time("fixture", elapsed, reference, hosted, &mut failures);
+        failures.is_empty()
+    };
+    let bound = Some(Duration::from_millis(25));
+    let at_limit = Some(Duration::from_millis(100));
+    assert!(accepted(at_limit, bound, true));
+    assert!(!accepted(at_limit, bound, false));
+    assert!(accepted(bound, bound, false));
+    for reference in [None, bound, Some(Duration::from_millis(150))] {
+        assert!(!accepted(None, reference, true));
+        assert!(!accepted(
+            Some(Duration::from_micros(100_001)),
+            reference,
+            true
+        ));
+    }
+}
+
 /// Run after building the fresh standalone executable. Controls precede every
 /// candidate measurement; a reference failure never waives absolute cleanup.
 pub(super) fn compare(f: &Fixture, standalone: &Path) {
+    let hosted = hosted_mac(
+        std::env::consts::OS,
+        std::env::var("GITHUB_ACTIONS").ok().as_deref(),
+        std::env::var("RUNNER_ENVIRONMENT").ok().as_deref(),
+    );
+    if hosted {
+        eprintln!("GitHub-hosted macOS: all stops must be within {HOSTED_MAC_LIMIT:?}. Matched bounds are reported separately.");
+    }
     let reference = Reference::prepare(&f.root);
     let mut control = Control::start(&f.root);
     let triggers = vec![
@@ -409,6 +482,11 @@ pub(super) fn compare(f: &Fixture, standalone: &Path) {
                 Some(samples[2] + (samples[4] - samples[0]).max(Duration::from_millis(25)))
             } else {
                 eprintln!("GAP {trigger:?} exit={exited}: fewer than five clean, timed reference observations");
+                if hosted {
+                    failures.push(format!(
+                        "{trigger:?} exit={exited}: incomplete reference timings"
+                    ));
+                }
                 None
             };
             eprintln!(
@@ -462,17 +540,11 @@ pub(super) fn compare(f: &Fixture, standalone: &Path) {
                 if !result.clean || result.late {
                     failures.push(format!("{label}: absolute cleanup failed"));
                 }
-                if let Some((_, _, Some(limit))) = limits
+                let reference = limits
                     .iter()
                     .find(|(t, exited, _)| t == trigger && *exited == exited_root)
-                {
-                    if result.elapsed.is_none_or(|elapsed| elapsed > *limit) {
-                        failures.push(format!(
-                            "{label}: stop time {:?} exceeds frozen {:?}",
-                            result.elapsed, limit
-                        ));
-                    }
-                }
+                    .and_then(|(_, _, limit)| *limit);
+                check_time(&label, result.elapsed, reference, hosted, &mut failures);
             }
         }
         #[cfg(unix)]
@@ -490,11 +562,9 @@ pub(super) fn compare(f: &Fixture, standalone: &Path) {
                 .env("FOREGROUND_COMPARISON_RESIST", "1");
             let result = observe(command, &dir, Trigger::Interrupt);
             control.assert_running();
-            report(
-                &format!("{name}-reserved-absolute-only"),
-                Trigger::Interrupt,
-                &result,
-            );
+            let label = format!("{name}-reserved-absolute-only");
+            report(&label, Trigger::Interrupt, &result);
+            check_time(&label, result.elapsed, None, hosted, &mut failures);
             if !result.clean || result.late {
                 failures.push(format!("{name}: reserved cleanup failed"));
             }
