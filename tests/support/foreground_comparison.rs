@@ -16,9 +16,20 @@ const ROLES: [&str; 3] = ["root", "middle", "leaf"];
 
 #[cfg(unix)]
 static SIGNAL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+#[cfg(unix)]
+static MARKER_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 
 #[cfg(unix)]
 extern "C" fn note_signal(signal: i32) {
+    unsafe extern "C" {
+        fn write(fd: i32, buf: *const std::ffi::c_void, len: usize) -> isize;
+    }
+    // Record delivery before returning to a sleeping fixture. Escalation
+    // can otherwise kill it before the next iteration can create a file.
+    let fd = MARKER_FD.swap(-1, std::sync::atomic::Ordering::Relaxed);
+    if fd >= 0 {
+        unsafe { write(fd, b"1".as_ptr().cast(), 1) };
+    }
     SIGNAL.store(signal, std::sync::atomic::Ordering::SeqCst);
 }
 
@@ -38,6 +49,7 @@ pub(super) fn fixture() -> bool {
     }
     #[cfg(unix)]
     unsafe {
+        use std::os::fd::IntoRawFd;
         unsafe extern "C" {
             fn signal(number: i32, handler: usize) -> usize;
             fn setrlimit(resource: i32, limit: *const [u64; 2]) -> i32;
@@ -48,6 +60,9 @@ pub(super) fn fixture() -> bool {
         #[cfg(target_os = "macos")]
         const CORE: i32 = 4;
         assert_eq!(setrlimit(CORE, &[0, 0]), 0);
+        // Keep this private descriptor valid until fixture process exit.
+        let marker = fs::File::create_new(format!("{role}.signal")).unwrap();
+        MARKER_FD.store(marker.into_raw_fd(), std::sync::atomic::Ordering::Relaxed);
         for number in [2, 15] {
             let handler = if role == "leaf"
                 && number == 2
@@ -81,7 +96,6 @@ pub(super) fn fixture() -> bool {
     loop {
         #[cfg(unix)]
         if SIGNAL.load(std::sync::atomic::Ordering::SeqCst) != 0 {
-            fs::write(format!("{role}.signal"), b"received").unwrap();
             break;
         }
         if role == "root"
@@ -302,9 +316,10 @@ fn observe(mut command: Command, directory: &Path, trigger: Trigger) -> Observat
         let now = Instant::now();
         if trigger == Trigger::Deadline
             && trigger_time.is_none()
-            && ROLES
-                .iter()
-                .any(|role| directory.join(format!("{role}.signal")).exists())
+            && ROLES.iter().any(|role| {
+                fs::metadata(directory.join(format!("{role}.signal")))
+                    .is_ok_and(|marker| marker.len() > 0)
+            })
         {
             trigger_time = Some(now);
             cutoff = now + CLEANUP;
