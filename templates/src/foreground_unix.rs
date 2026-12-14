@@ -34,8 +34,8 @@ unsafe extern "C" {
     fn kill(pid: i32, sig: i32) -> i32;
     fn close(fd: i32) -> i32;
     fn getdtablesize() -> i32;
-    fn read(fd: i32, buf: *mut u8, len: usize) -> isize;
-    fn write(fd: i32, buf: *const u8, len: usize) -> isize;
+    fn read(fd: i32, buf: *mut std::ffi::c_void, len: usize) -> isize;
+    fn write(fd: i32, buf: *const std::ffi::c_void, len: usize) -> isize;
     fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
     fn _exit(code: i32) -> !;
 }
@@ -49,7 +49,7 @@ const INTERRUPTED: u8 = 2;
 extern "C" fn interrupt(_: i32) {
     let fd = INTERRUPT_FD.swap(-1, Ordering::Relaxed);
     if fd >= 0 {
-        unsafe { write(fd, &INTERRUPTED, 1) };
+        unsafe { write(fd, std::ptr::from_ref(&INTERRUPTED).cast(), 1) };
     }
 }
 
@@ -168,15 +168,17 @@ unsafe fn supervise(fd: i32, parent: i32, terminal: i32) -> ! {
         if terminal > 0 && (tcgetpgrp(0) != terminal || tcsetpgrp(0, getpid()) != 0) {
             _exit(1);
         }
-        let mut byte = 1;
-        if write(fd, &byte, 1) == 1 && read(fd, &mut byte, 1) == 1 {
+        let mut byte = 1u8;
+        if write(fd, std::ptr::from_ref(&byte).cast(), 1) == 1
+            && read(fd, std::ptr::from_mut(&mut byte).cast(), 1) == 1
+        {
             // Request termination before escalation. Parent loss bypasses
             // this grace period, and cannot leave a blocked reader.
             kill(0, TERM);
             poll(std::ptr::null_mut(), 0, 3);
         }
         if terminal > 0 && tcgetpgrp(0) == getpid() && tcsetpgrp(0, terminal) != 0 {
-            let _ = write(fd, &byte, 1);
+            let _ = write(fd, std::ptr::from_ref(&byte).cast(), 1);
         }
         // The group leader is still alive. This cannot target another run.
         kill(0, KILL);
