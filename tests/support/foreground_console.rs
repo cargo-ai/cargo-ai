@@ -4,7 +4,8 @@ use std::fs::{self, OpenOptions};
 use std::os::windows::{io::AsRawHandle, process::CommandExt};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 const CREATE_NEW_CONSOLE: u32 = 0x10;
 const DETACHED_PROCESS: u32 = 0x08;
@@ -26,7 +27,7 @@ unsafe extern "system" {
     fn FreeConsole() -> i32;
     fn GetConsoleProcessList(list: *mut u32, size: u32) -> u32;
     fn GenerateConsoleCtrlEvent(event: u32, group: u32) -> i32;
-    fn SetConsoleCtrlHandler(callback: *const std::ffi::c_void, add: i32) -> i32;
+    fn SetConsoleCtrlHandler(callback: Option<extern "system" fn(u32) -> i32>, add: i32) -> i32;
     fn WriteConsoleInputW(
         handle: *mut std::ffi::c_void,
         events: *const Key,
@@ -36,11 +37,25 @@ unsafe extern "system" {
 }
 
 pub(super) fn private_console(cmd: &mut Command) {
+    // A test runner can inherit a disabled Ctrl+C flag from its launcher.
+    // Give the private console the normal interactive starting state.
+    assert_ne!(unsafe { SetConsoleCtrlHandler(None, 0) }, 0);
     cmd.creation_flags(CREATE_NEW_CONSOLE);
 }
 
 pub(super) fn ignore_interrupt() {
-    assert_ne!(unsafe { SetConsoleCtrlHandler(std::ptr::null(), 1) }, 0);
+    assert_ne!(unsafe { SetConsoleCtrlHandler(None, 1) }, 0);
+}
+
+static RECEIVED: AtomicBool = AtomicBool::new(false);
+const RECEIPT: &str = "private console received Ctrl+C";
+
+extern "system" fn record_control(event: u32) -> i32 {
+    if event == 0 {
+        RECEIVED.store(true, Ordering::Release);
+        return 1;
+    }
+    0
 }
 
 fn driver() -> Command {
@@ -62,6 +77,10 @@ pub(super) fn send_control(child: &mut Child) {
         .output()
         .unwrap();
     assert_success(&output, "send isolated Ctrl+C");
+    assert!(
+        output_text(&output).contains(RECEIPT),
+        "missing Ctrl+C receipt"
+    );
 }
 
 // Only re-enter in a dedicated subprocess. Leave the runner's handles,
@@ -80,13 +99,26 @@ fn console_driver() {
             "{}",
             std::io::Error::last_os_error()
         );
-        ignore_interrupt();
+        // Attaching resets the handler table. Install the witness afterwards.
+        assert_ne!(unsafe { SetConsoleCtrlHandler(None, 0) }, 0);
+        assert_ne!(unsafe { SetConsoleCtrlHandler(Some(record_control), 1) }, 0);
         let mut list = [0u32; 64];
         let n = unsafe { GetConsoleProcessList(list.as_mut_ptr(), list.len() as u32) } as usize;
         assert!(n > 0 && n <= list.len());
         assert!(list[..n].contains(&target) && !list[..n].contains(&observer));
         assert_ne!(unsafe { GenerateConsoleCtrlEvent(0, 0) }, 0);
+        // Generation is asynchronous. Keep the sender attached until Windows
+        // dispatches the event. The observer separately checks the target.
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while !RECEIVED.load(Ordering::Acquire) {
+            assert!(
+                Instant::now() < deadline,
+                "Ctrl+C was not delivered to the private console"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
         assert_ne!(unsafe { FreeConsole() }, 0);
+        println!("{RECEIPT}");
     } else if let Some(binary) = std::env::var_os("FIXTURE_TERMINAL_PROGRAM") {
         let input = OpenOptions::new()
             .read(true)
