@@ -1,0 +1,11 @@
+[package]
+name = "foreground-comparison-reference"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[[test]]
+name = "tree"
+path = "tree.rs"

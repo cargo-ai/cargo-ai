@@ -270,7 +270,10 @@ pub(crate) fn parser_failure(kind: clap::error::ErrorKind, supported: bool) -> !
         error.as_ref(),
         vec![],
     );
-    let (sender, ack) = writer();
+    let (notify, ack) = mpsc::channel();
+    let sender = writer(move |ok| {
+        let _ = notify.send(ok);
+    });
     let bytes = serde_json::to_vec(&value).unwrap_or_default();
     let delivered = sender.try_send((bytes, true)).is_ok()
         && ack
@@ -279,9 +282,8 @@ pub(crate) fn parser_failure(kind: clap::error::ErrorKind, supported: bool) -> !
     std::process::exit(if delivered { exit } else { 1 })
 }
 
-fn writer() -> (mpsc::SyncSender<(Vec<u8>, bool)>, mpsc::Receiver<bool>) {
+fn writer(acknowledge: impl FnOnce(bool) + Send + 'static) -> mpsc::SyncSender<(Vec<u8>, bool)> {
     let (sender, receiver) = mpsc::sync_channel::<(Vec<u8>, bool)>(64);
-    let (ack, acknowledgments) = mpsc::channel();
     std::thread::spawn(move || {
         while let Ok((bytes, terminal)) = receiver.recv() {
             let result = (|| {
@@ -291,23 +293,12 @@ fn writer() -> (mpsc::SyncSender<(Vec<u8>, bool)>, mpsc::Receiver<bool>) {
                 out.flush()
             })();
             if terminal || result.is_err() {
-                let _ = ack.send(result.is_ok());
+                acknowledge(result.is_ok());
                 break;
             }
         }
     });
-    (sender, acknowledgments)
-}
-async fn writer_ack(receiver: &mpsc::Receiver<bool>) -> bool {
-    loop {
-        match receiver.try_recv() {
-            Ok(result) => return result,
-            Err(mpsc::TryRecvError::Disconnected) => return false,
-            Err(mpsc::TryRecvError::Empty) => {
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await
-            }
-        }
-    }
+    sender
 }
 fn progress_capacity(observer: &mut Observer) -> bool {
     if observer.sequence >= 63 {
@@ -364,7 +355,7 @@ async fn stop_operation(operation: &mut tokio::task::JoinHandle<Result<Value, Fa
     };
     let lanes_settled = settle_lanes().await;
     let swept = super::machine_process::terminate_all().is_ok();
-    first && settled && lanes_settled && swept
+    first && settled && lanes_settled && swept && crate::foreground_exec::cleanup_confirmed()
 }
 pub(crate) fn record_error(error: Failure) {
     crate::role_runtime::note_error(error.code);
@@ -725,7 +716,11 @@ pub(crate) async fn dispatch(matches: &ArgMatches) -> Option<i32> {
         );
         return Some(2);
     }
-    let (sender, acknowledgments) = writer();
+    // Wake immediately on a broken pipe or the final flush, including after cancellation.
+    let (notify, mut acknowledgment) = tokio::sync::oneshot::channel();
+    let sender = writer(move |ok| {
+        let _ = notify.send(ok);
+    });
     *OBSERVER.lock().unwrap_or_else(|e| e.into_inner()) = Some(Observer {
         id: id.clone(),
         sender: sender.clone(),
@@ -748,7 +743,7 @@ pub(crate) async fn dispatch(matches: &ArgMatches) -> Option<i32> {
     let mut operation = tokio::spawn(async move { execute(&owned_matches).await });
     let mut result = tokio::select! {
         result=&mut operation=>result.unwrap_or_else(|_|Err(Failure::new("cli.execution_incomplete","The operation stopped before producing a terminal result."))),
-        _=writer_ack(&acknowledgments)=>{
+        _=&mut acknowledgment=>{
             let _=stop_operation(&mut operation).await;
             return Some(1);
         },
@@ -776,10 +771,25 @@ pub(crate) async fn dispatch(matches: &ArgMatches) -> Option<i32> {
         .unwrap_or_else(|e| e.into_inner())
         .take()
         .unwrap();
+    if !crate::foreground_exec::cleanup_confirmed() {
+        result = result.and_then(|data| {
+            Err(Failure::new(
+                "cli.execution_incomplete",
+                "Foreground cleanup is unconfirmed. Check for remaining work before retrying.",
+            )
+            .with_data(data))
+        });
+    }
     let (mut data, error) = match result {
         Ok(data) => (data, None),
         Err(e) => (e.data.clone(), Some(e)),
     };
+    if !crate::foreground_exec::cleanup_confirmed() {
+        if !data.is_object() {
+            data = json!({});
+        }
+        data["owned_child_cleanup"] = json!("unconfirmed");
+    }
     // Cancellation and interrupted tasks bypass runtime_outcome. Preserve any
     // already validated root result without changing the terminal failure.
     if path == "run" && data.get("result").is_none() {
@@ -832,12 +842,10 @@ pub(crate) async fn dispatch(matches: &ArgMatches) -> Option<i32> {
         }
     };
     if sender.try_send((bytes, true)).is_err()
-        || !tokio::time::timeout(
-            std::time::Duration::from_secs(2),
-            writer_ack(&acknowledgments),
+        || !matches!(
+            tokio::time::timeout(std::time::Duration::from_secs(2), acknowledgment).await,
+            Ok(Ok(true))
         )
-        .await
-        .unwrap_or(false)
     {
         return Some(1);
     }

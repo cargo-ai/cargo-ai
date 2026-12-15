@@ -454,7 +454,7 @@ async fn query_support_with_budget(
             .header("originator", "cargo-ai")
             .header(
                 "User-Agent",
-                concat!("cargo-ai/", env!("CARGO_PKG_VERSION")),
+                format!("cargo-ai/{}", crate::executable_revision()),
             )
     } else {
         let path = url.path().trim_end_matches('/');

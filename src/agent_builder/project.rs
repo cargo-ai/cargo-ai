@@ -244,6 +244,85 @@ pub(crate) fn create_template_project(
     )
 }
 
+/// The private crate contains only this project's generated Rust. Reuse the
+/// same dependency declarations so features and target conditions stay aligned.
+fn write_runtime_manifests(base_path: &Path, agent_name: &str) -> Result<(), Error> {
+    let manifest_path = base_path.join("Cargo.toml");
+    let manifest = fs::read_to_string(&manifest_path)?;
+    let package = if agent_name == "generated-agent-runtime" {
+        "private-agent-runtime"
+    } else {
+        "generated-agent-runtime"
+    };
+    let (header, dependencies) = manifest.split_once("[dependencies]").ok_or_else(|| {
+        Error::new(
+            std::io::ErrorKind::InvalidData,
+            "Missing generated dependencies",
+        )
+    })?;
+    let header = header.replacen(
+        &format!("name = {agent_name:?}"),
+        &format!("name = {package:?}"),
+        1,
+    );
+    let library = format!(
+        r#"{header}publish = false
+# The included MIT notice covers Cargo-AI's supplied runtime sources only.
+# It assigns no license to your definition, derived content, tools, assets or app.
+license = "MIT"
+
+[lib]
+path = "src/runtime.rs"
+
+[dependencies]{dependencies}"#
+    );
+    fs::write(base_path.join("runtime/Cargo.toml"), library)?;
+    let dependency =
+        format!("[dependencies]\nagent_runtime = {{ package = {package:?}, path = \"runtime\" }}");
+    fs::write(
+        manifest_path,
+        manifest.replacen("[dependencies]", &dependency, 1),
+    )
+}
+
+/// Keep every library source inside its own package. Otherwise Cargo records
+/// absolute paths to the previous agent, which normal workspace cleanup removes.
+fn scaffold_path(root: &Path, name: &str) -> std::path::PathBuf {
+    match name {
+        "src/main.rs" | "src/args.rs" => root.join(name),
+        "build_support.rs" | "definition_validation.rs" => root.join("runtime").join(name),
+        _ if name.starts_with("src/") => root.join("runtime").join(name),
+        _ => root.join(name),
+    }
+}
+
+/// Cargo's shared target can reuse copies only when their source timestamps
+/// survive seeding. Bind the build script to the actual bytes as well.
+pub(super) fn scaffold_digest(path: &Path) -> Result<String, Error> {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    for (name, _) in TEMPLATES {
+        if matches!(name, "Cargo.toml" | "src/main.rs" | "src/args.rs") {
+            continue;
+        }
+        let mut bytes = fs::read(scaffold_path(path, name))?;
+        if name == ".agentcfg" {
+            // The binary always regenerates these values. The compile-time
+            // model digest independently verifies the remaining projection.
+            if let Ok(serde_json::Value::Object(mut definition)) = serde_json::from_slice(&bytes) {
+                for field in ["inputs", "actions", "runtime_vars", "action_execution"] {
+                    definition.remove(field);
+                }
+                bytes = serde_json::to_vec(&definition)?;
+            }
+        }
+        hash.update((bytes.len() as u64).to_le_bytes());
+        hash.update(bytes);
+    }
+    hash.update(fs::read(path.join("runtime/Cargo.toml"))?);
+    Ok(format!("{:x}", hash.finalize()))
+}
+
 fn seed_agent_workspace(template_path: &Path, agent_name: &str) -> Result<(), Error> {
     let workspace_path = super::agent_workspace_path(agent_name);
     copy_directory_recursive_excluding_root_entries(
@@ -287,7 +366,7 @@ fn write_workspace_files(
         .unwrap_or_else(schema_version::current_schema_version);
 
     for (file_name, file_contents) in TEMPLATES {
-        let file_path = base_path.join(file_name);
+        let file_path = scaffold_path(base_path, file_name);
 
         // Create parent directories if needed
         if let Some(parent) = file_path.parent() {
@@ -327,6 +406,17 @@ fn write_workspace_files(
             fs::write(file_path, rendered)?;
         }
     }
+    write_runtime_manifests(base_path, agent_name)
+}
+
+fn copy_template_file(source: &Path, destination: &Path) -> Result<(), Error> {
+    fs::copy(source, destination)?;
+    if let Ok(modified) = source.metadata()?.modified() {
+        // Losing this optional timestamp costs a rebuild on some filesystems.
+        if let Ok(file) = fs::File::options().write(true).open(destination) {
+            let _ = file.set_modified(modified);
+        }
+    }
     Ok(())
 }
 
@@ -343,7 +433,7 @@ fn copy_directory_recursive(source: &Path, destination: &Path) -> Result<(), Err
             fs::create_dir_all(&destination_path)?;
             copy_directory_recursive(&source_path, &destination_path)?;
         } else {
-            fs::copy(&source_path, &destination_path)?;
+            copy_template_file(&source_path, &destination_path)?;
         }
     }
 
@@ -375,7 +465,7 @@ fn copy_directory_recursive_excluding_root_entries(
             fs::create_dir_all(&destination_path)?;
             copy_directory_recursive(&source_path, &destination_path)?;
         } else {
-            fs::copy(&source_path, &destination_path)?;
+            copy_template_file(&source_path, &destination_path)?;
         }
     }
 
@@ -403,6 +493,63 @@ mod tests {
             .expect("system time should be after epoch")
             .as_nanos();
         std::env::temp_dir().join(format!("cargo-ai-project-{stem}-{nanos}"))
+    }
+
+    #[test]
+    fn only_shared_build_inputs_affect_library_reuse() {
+        let root = temp_dir_path("library");
+        let config = include_str!("../../templates/.agentcfg");
+        let generate = |name: &str| {
+            let path = root.join(name);
+            super::create_template_project(&path, name, config).unwrap();
+            path
+        };
+        let first = generate("first");
+        let next = generate("second");
+        let digest = super::scaffold_digest(&first).unwrap();
+        assert_eq!(digest, super::scaffold_digest(&next).unwrap());
+        let mut edited: serde_json::Value = serde_json::from_str(config).unwrap();
+        edited["inputs"][0]["text"] = "changed".into();
+        fs::write(next.join(".agentcfg"), edited.to_string()).unwrap();
+        assert_eq!(digest, super::scaffold_digest(&next).unwrap());
+        edited["agent_schema"]["properties"]["answer"]["type"] = "string".into();
+        fs::write(next.join(".agentcfg"), edited.to_string()).unwrap();
+        assert_ne!(digest, super::scaffold_digest(&next).unwrap());
+        fs::write(next.join(".agentcfg"), config).unwrap();
+        fs::write(next.join("runtime/src/runtime.rs"), "// changed").unwrap();
+        assert_ne!(digest, super::scaffold_digest(&next).unwrap());
+        fs::remove_file(next.join("runtime/build.rs")).unwrap();
+        assert!(super::scaffold_digest(&next).is_err());
+
+        let special = generate("generated-agent-runtime");
+        let manifest = |path: &str| {
+            toml::from_str::<toml::Value>(&fs::read_to_string(special.join(path)).unwrap()).unwrap()
+        };
+        let app = manifest("Cargo.toml");
+        let library = manifest("runtime/Cargo.toml");
+        assert_eq!(
+            app["package"]["name"].as_str(),
+            Some("generated-agent-runtime")
+        );
+        assert!(app["package"].get("license").is_none());
+        assert_ne!(app["package"]["name"], library["package"]["name"]);
+        assert_eq!(library["lib"]["path"].as_str(), Some("src/runtime.rs"));
+        assert!(special.join("runtime/src/runtime.rs").is_file());
+        assert!(special.join("runtime/build_support.rs").is_file());
+        assert!(special.join("runtime/src/providers/mod.rs").is_file());
+        assert!(special.join("src/args.rs").is_file());
+        assert_eq!(library["package"]["publish"].as_bool(), Some(false));
+        assert_eq!(
+            library["package"]["name"],
+            app["dependencies"]["agent_runtime"]["package"]
+        );
+        assert_eq!(
+            app["dependencies"]["agent_runtime"]["path"].as_str(),
+            Some("runtime")
+        );
+        assert_eq!(library["build-dependencies"], app["build-dependencies"]);
+        assert_eq!(library["target"], app["target"]);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

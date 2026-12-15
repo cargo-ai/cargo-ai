@@ -264,12 +264,17 @@ fn terminate(pid: u32, handle: usize) -> io::Result<()> {
     }
 }
 pub(crate) fn terminate_all() -> io::Result<()> {
+    // Include foreground readers in every sweep, including role-session
+    // cancellation and loss of the control stream.
+    crate::foreground_exec::cancel();
     for &(pid, handle) in CHILDREN.lock().unwrap_or_else(|e| e.into_inner()).iter() {
         terminate(pid, handle)?;
     }
     Ok(())
 }
-async fn bounded_read(mut stream: impl tokio::io::AsyncRead + Unpin) -> io::Result<Vec<u8>> {
+pub(crate) async fn bounded_read(
+    mut stream: impl tokio::io::AsyncRead + Unpin,
+) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     // Heap backing avoids multiplying this fixed buffer across nested async frames.
     let mut chunk = vec![0u8; 8192];

@@ -67,6 +67,15 @@ fn run_cargo_compile_in_path(
         shared_target_dir,
     );
 
+    if shared_target_dir.is_some() {
+        cargo_command.env(
+            "CARGO_AI_SCAFFOLD_SHA256",
+            super::project::scaffold_digest(project_path)?,
+        );
+    } else {
+        cargo_command.env_remove("CARGO_AI_SCAFFOLD_SHA256");
+    }
+
     let status = if crate::commands::machine::selected() {
         cargo_command.stdin(std::process::Stdio::null());
         let output =

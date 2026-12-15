@@ -207,7 +207,7 @@ mod native_account_runtime_tests {
                         "--profile".into(),
                         "native-image".into(),
                     ]);
-                    run_with_matches(matches).await;
+                    run_with_matches(matches, agent_identity(), agent_data()).await;
                 }
                 mock.assert_async().await;
             }

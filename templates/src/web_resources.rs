@@ -64,7 +64,7 @@ fn should_retry_status(status: StatusCode) -> bool {
 fn web_resource_user_agent() -> String {
     format!(
         "cargo-ai/{} (+https://cargo-ai.org)",
-        env!("CARGO_PKG_VERSION")
+        crate::executable_revision()
     )
 }
 

@@ -165,6 +165,7 @@ Every step allows its own kind-specific fields and the common controls below; ex
 - Steps stop the action by default when they fail.
 - `failure_mode: "continue"` allows later steps to run after failure.
 - `failure_mode: "abort"` stops scheduling new work for the current invocation, lets already-running work settle in the first slice, and fails the run with an explicit abort summary.
+- A timeout or cancellation starts cleanup of the local `exec` command and attached descendants. Independently launched work and remote requests can continue. Check prior effects before retrying. If cleanup is unconfirmed or the caller disappeared, also check for surviving work. Rebuild older standalone agents to use the new supervision.
 - A hard failure still stays local to that action's `run` list; later eligible top-level actions continue and the runtime aggregates top-level failures at the end.
 - Child-agent abort stays local to the child invocation first; the parent lane then handles that failed child exit according to the parent step's own `failure_mode`.
 - If a step is skipped because `when` is false, `status_variable` and `error_variable` stay unset in the MVP.

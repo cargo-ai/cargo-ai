@@ -108,6 +108,10 @@ On Windows, run `.\first-agent.exe` in PowerShell or `first-agent.exe` in Comman
 
 The executable uses your configured default profile unless you pass runtime provider options explicitly. A standalone recipient does not need Cargo AI installed unless the agent depends on installed package entrypoints.
 
+To inspect or rebuild the generated Rust project, add `--keep-project` when hatching. Copy the entire project out of Cargo AI Home before editing it, including the hidden `.agentcfg` file and the `runtime/` directory. From the copy, run `cargo build --release`. Cargo links the private runtime library into the executable. Keep any tools and assets your agent needs with the application.
+
+Each executable carries its own definition and build identity. Cargo can reuse compiled code across hatches. If you change the app version in the root `Cargo.toml` and rebuild, usage events report that version as `package_revision`. The `runtime_version` still identifies the Cargo AI version that generated the project.
+
 ## Author With an AI Coding Assistant
 
 Start with the official [Cargo AI website](https://cargo-ai.org) and follow its repository/documentation links. An assistant should read those instructions rather than infer a repository address or assume prior Cargo AI knowledge. The website links to [cargo-ai/cargo-ai](https://github.com/cargo-ai/cargo-ai). Verified: 2026-09-09.

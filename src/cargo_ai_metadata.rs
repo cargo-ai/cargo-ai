@@ -10,9 +10,7 @@ use crate::config::schema::CargoAiMetadata as CargoAiMetadataConfig;
 use crate::config::schema::Config;
 use crate::config::storage::{persist_loaded_section_fields, persist_section_fields_at};
 use crate::schema_version;
-use sha2::{Digest, Sha256};
 use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
@@ -57,20 +55,8 @@ fn current_binary_path() -> Result<PathBuf, String> {
 fn binary_sha256_for_path(path: &Path) -> Result<String, String> {
     let mut file = fs::File::open(path)
         .map_err(|error| format!("Failed to open binary '{}': {error}", path.display()))?;
-    let mut hasher = Sha256::new();
-    let mut buffer = [0_u8; 8192];
-
-    loop {
-        let bytes_read = file
-            .read(&mut buffer)
-            .map_err(|error| format!("Failed to read binary '{}': {error}", path.display()))?;
-        if bytes_read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..bytes_read]);
-    }
-
-    Ok(format!("{:x}", hasher.finalize()))
+    crate::usage_attribution::executable_digest(path, &mut file, true)
+        .map_err(|error| format!("Failed to read binary '{}': {error}", path.display()))
 }
 
 pub fn current_binary_sha256() -> Result<String, String> {

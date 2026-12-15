@@ -233,6 +233,10 @@ By default, a root and its descendants share these safety limits:
 - maximum child-agent depth: `5`, overridden by `--max-agent-depth`
 - total runtime budget: `600` seconds, overridden by `--max-runtime-in-sec`
 
+The CLI and newly generated agents supervise local `exec` commands. A timeout or cancellation starts cleanup of the command and its attached descendants, including those still holding output pipes. On Unix a separate process watches the caller and stops the group if the caller disappears. On Windows a helper waits for assignment to a job before starting the command. If the caller disappears during setup, the helper exits without starting the command. After assignment, closing the last job handle stops the attached processes. A forced exit can prevent any final status.
+
+A separate session or a process outside the owned group or job can continue. Cleanup cannot undo a file write or recall a remote request. If cleanup is unconfirmed or the caller disappeared, check for remaining work and earlier effects before retrying. Rebuild older standalone agents to pick up this behavior.
+
 A parent may capture whether a child succeeded or failed, but it cannot automatically merge or read the child's structured top-level result. Design an explicit external artifact or tool-mediated handoff if a later parent step needs child-produced data.
 
 Child-agent `usage_log` must be a non-empty relative path without `..`. Omit it to keep the root usage log. For installed package entrypoints, a relative child log resolves under that package alias's persistent `data/` root. Otherwise, an opted-in project uses its selected `[runtime] data_root`; without a selected project data root, local JSON and standalone binaries retain the current run directory behavior. This does not redirect an explicit top-level usage-log destination.

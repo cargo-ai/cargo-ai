@@ -745,6 +745,32 @@ mod contract_tests {
     }
 
     #[test]
+    fn first_run_page_preserves_interleaved_totals_order_and_lookahead() {
+        let _home = Home::new();
+        record("first", "z", 4);
+        record("second", "a", 6);
+        record("third", "z", 8);
+        record("fourth", "c", 10);
+        record("last", "a", 12);
+        let first = query(&["runs", "--json", "--limit", "2"]);
+        assert_eq!(first["next_cursor"], "5:2");
+        assert_eq!(first["runs"][0]["root_run_id"], "z");
+        assert_eq!(first["runs"][0]["summary"]["tokens"]["input_tokens"], 12);
+        assert_eq!(first["runs"][1]["root_run_id"], "a");
+        assert_eq!(first["runs"][1]["summary"]["tokens"]["input_tokens"], 18);
+        let matching = query(&["runs", "--json", "--limit", "2", "--model", "jev"]);
+        assert_eq!(matching["runs"], first["runs"]);
+        assert_eq!(matching["next_cursor"], first["next_cursor"]);
+        let excluded = query(&["runs", "--json", "--limit", "2", "--model", "other"]);
+        assert_eq!(excluded["runs"], json!([]));
+        assert!(excluded["next_cursor"].is_null());
+        let last = query(&["runs", "--json", "--limit", "2", "--cursor", "5:2"]);
+        assert_eq!(last["runs"].as_array().unwrap().len(), 1);
+        assert_eq!(last["runs"][0]["root_run_id"], "c");
+        assert!(last["next_cursor"].is_null());
+    }
+
+    #[test]
     fn late_root_page_does_not_decode_preceding_or_following_roots() {
         let _home = Home::new();
         for index in 0..40 {

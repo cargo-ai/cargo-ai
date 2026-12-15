@@ -33,7 +33,9 @@ Only `run` currently advertises NDJSON. Decode incrementally across arbitrary re
 
 Known validated root results have availability metadata. `--include-result-content` explicitly includes private result content on stdout; content is bounded to 4 MiB; it adds no result persistence, usage metadata or backup content. Produced artifacts are reported only after the production write succeeds. Existing artifact files retain their established lifecycle. Older generated children are opaque: exit status does not create a result or establish child instrumentation.
 
-Selected execution owns child process groups on Unix and native jobs on Windows, bounds captured child output to 1 MiB per channel, and cleans up descendants on cooperative cancellation/deadline. Builds have a 600-second bound. Forced termination, crashes and failures before machine negotiation may leave incomplete output; consumers must reconcile effects. Essential output delivery failure is an invocation failure, even if the underlying operation already applied.
+Selected execution owns child process groups on Unix and native jobs on Windows. Captured child output is bounded to 1 MiB per channel. Builds have a 600-second bound.
+
+For foreground `exec`, a deadline reports `runtime.timeout`. Cooperative interruption reports `cli.canceled` with exit 130. A cancellation result can report `data.owned_child_cleanup` as `completed` or `unconfirmed`. If verification fails, treat `unconfirmed` as a reason to check for surviving work, including after a deadline. Never infer cleanup from a missing response. A crash or forced exit can prevent reporting. See [child boundaries](actions-and-child-agents.md#respect-child-boundaries) for ownership limits. Essential output delivery failure is an invocation failure even if an effect already occurred.
 
 ## Declared actions
 

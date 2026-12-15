@@ -82,7 +82,7 @@ fn native_account_request(
         request
             .header(
                 "User-Agent",
-                concat!("cargo-ai/", env!("CARGO_PKG_VERSION")),
+                format!("cargo-ai/{}", crate::executable_revision()),
             )
             .header("originator", "cargo-ai")
     } else {

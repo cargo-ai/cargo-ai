@@ -24,6 +24,22 @@ const BUILD_RERUN_PATHS: &[&str] = &[
 
 const TEMPLATE_SOURCES: &[TemplateSource] = &[
     TemplateSource {
+        destination: "src/foreground_exec.rs",
+        source: "src/foreground_exec.rs",
+    },
+    TemplateSource {
+        destination: "src/foreground_unix.rs",
+        source: "src/foreground_unix.rs",
+    },
+    TemplateSource {
+        destination: "src/foreground_windows_helper.rs",
+        source: "src/foreground_windows_helper.rs",
+    },
+    TemplateSource {
+        destination: "src/foreground_windows.rs",
+        source: "src/foreground_windows.rs",
+    },
+    TemplateSource {
         destination: "src/credentials/access_continuity.rs",
         source: "../src/credentials/access_continuity.rs",
     },
@@ -220,8 +236,20 @@ const TEMPLATE_SOURCES: &[TemplateSource] = &[
         source: "src/runtime_data.rs",
     },
     TemplateSource {
-        destination: "src/main.rs",
+        destination: "src/runtime.rs",
         source: "src/main.rs",
+    },
+    TemplateSource {
+        destination: "src/main.rs",
+        source: "src/entry.rs",
+    },
+    TemplateSource {
+        destination: "runtime/LICENSE",
+        source: "../LICENSE",
+    },
+    TemplateSource {
+        destination: "runtime/build.rs",
+        source: "runtime_build.rs",
     },
     TemplateSource {
         destination: "src/args.rs",

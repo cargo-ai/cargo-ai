@@ -24,6 +24,8 @@ mod definition_validation;
 use definition_validation::business_schema;
 #[path = "../templates/src/execution_policy.rs"]
 mod execution_policy;
+#[path = "../templates/src/foreground_exec.rs"]
+mod foreground_exec;
 mod generated_capabilities;
 #[cfg(test)]
 #[path = "generated_capabilities/record.rs"]
@@ -63,6 +65,10 @@ use std::process;
 include!(concat!(env!("OUT_DIR"), "/agent_model.rs"));
 include!(concat!(env!("OUT_DIR"), "/cli_run_runtime_capabilities.rs"));
 
+fn executable_revision() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
 fn should_run_automatic_update_check(
     automatic_persistence_allowed: bool,
     has_subcommand: bool,
@@ -70,10 +76,15 @@ fn should_run_automatic_update_check(
     automatic_persistence_allowed && has_subcommand
 }
 
-// Initialize Tokio runtime macro
-// Executor: Responsible for polling and running to completion
+// The private Windows launcher must run before the application runtime.
+fn main() {
+    #[cfg(windows)]
+    crate::foreground_exec::dispatch_windows_helper();
+    run();
+}
+
 #[tokio::main]
-async fn main() {
+async fn run() {
     let cmd_args = args::build_cli();
     if let Some(exit) = commands::machine::dispatch(&cmd_args).await {
         if exit != 0 {

@@ -3,6 +3,11 @@ name: Core CI
 on:
   workflow_dispatch:
     inputs:
+      compare_foreground:
+        description: Compare foreground cleanup with a pinned native reference during installation checks
+        required: false
+        default: false
+        type: boolean
       cargo_ai_sha:
         description: Expected commit of the selected workflow ref (defaults to its snapshot)
         required: false
@@ -147,6 +152,40 @@ jobs:
           if [[ "$RUNNER_OS" == "Windows" ]]; then cli="${cli}.exe"; fi
           "$cli" --no-update-check version
           "$cli" --no-update-check hatch adder_test --check
+
+      - name: Compare foreground cleanup with Cargo Nextest
+        if: ${{ matrix.stage == 'Installation qualification' && inputs.compare_foreground }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$RUNNER_OS" in
+            Linux)
+              target=x86_64-unknown-linux-gnu
+              digest=d039b43c3e0958441b6ad0a39c8884d018b3d2e8fb9928f209074b1100b5e17a ;;
+            macOS)
+              target=universal-apple-darwin
+              digest=2fadf57df4243e691f088ee3bff4f4ab9af16da0c95a1db84b5cb1685e098a76 ;;
+            Windows)
+              target=x86_64-pc-windows-msvc
+              digest=0384fc89a5a547d4fd5e183fcc101d31dba2837feafd8e64d5ea003a0ddb1941 ;;
+            *) exit 1 ;;
+          esac
+          tool=cargo-nextest-0.9.152
+          dir="$(mktemp -d "$(cd "$RUNNER_TEMP" && pwd -P)/reference.XXXXXXXX")"
+          exe=cargo-nextest
+          if [[ "$RUNNER_OS" == Windows ]]; then exe=cargo-nextest.exe; fi
+          curl --fail --location --silent --show-error --retry 3 \
+            "https://github.com/nextest-rs/nextest/releases/download/$tool/$tool-$target.tar.gz" -o "$dir/tool.tar.gz"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            actual="$(shasum -a 256 "$dir/tool.tar.gz" | cut -d' ' -f1)"
+          else
+            actual="$(sha256sum "$dir/tool.tar.gz" | cut -d' ' -f1)"
+          fi
+          [[ "$actual" == "$digest" ]]
+          tar -xzf "$dir/tool.tar.gz" -C "$dir" "$exe"
+          if [[ "$RUNNER_OS" == Windows ]]; then dir="$(cygpath -m "$dir")"; fi
+          export CARGO_AI_TEST_NEXTEST="$dir/$exe"
+          cargo test --locked --release --test foreground_timeout_conformance compare_native_foreground_cleanup -- --ignored --exact --nocapture
 
       - name: Install freshly resolved packaged source
         if: ${{ matrix.stage == 'Installation qualification' }}

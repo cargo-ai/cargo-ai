@@ -1,5 +1,7 @@
 //! Passive artifact declarations and production child-invocation boundaries.
 
+// This fixture exercises the reader without the CLI's measurement session.
+#[allow(dead_code)]
 #[path = "../src/generated_capabilities.rs"]
 mod generated_capabilities;
 #[cfg(unix)]

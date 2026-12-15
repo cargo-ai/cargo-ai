@@ -411,9 +411,10 @@ fn runtime(
     generator_version: Option<String>,
 ) -> Runtime {
     let executable = std::env::current_exe().ok();
-    let digest = executable
-        .as_ref()
-        .and_then(|path| binary_digest(path).ok());
+    let digest = executable.as_ref().and_then(|path| {
+        let mut file = fs::File::open(path).ok()?;
+        executable_digest(path, &mut file, false).ok()
+    });
     let executable_unknown_reason = executable
         .is_none()
         .then_some("current_executable_unavailable");
@@ -427,7 +428,7 @@ fn runtime(
             RuntimeKind::Cli => "cli",
             RuntimeKind::Generated => "generated",
         },
-        version: version.unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string()),
+        version: version.unwrap_or_else(|| crate::executable_revision().to_string()),
         build_target: build_target(),
         executable_path: executable.map(|path| path.to_string_lossy().into_owned()),
         executable_sha256: digest,
@@ -437,8 +438,87 @@ fn runtime(
     }
 }
 
-fn binary_digest(path: &Path) -> Result<String, std::io::Error> {
-    let mut file = fs::File::open(path)?;
+// Only the CLI's metadata writer seeds this process-local value. Machine
+// dispatch and standalone agents can still attribute a run without metadata.
+#[cfg(unix)]
+#[derive(PartialEq, Eq)]
+struct FileIdentity {
+    device: u64,
+    inode: u64,
+    length: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+#[cfg(unix)]
+fn identity(file: &fs::File) -> Option<FileIdentity> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = file.metadata().ok()?;
+    // A coarse timestamp cannot distinguish rapid in-place edits.
+    if !metadata.is_file() || metadata.ino() == 0 || metadata.ctime_nsec() == 0 {
+        return None;
+    }
+    Some(FileIdentity {
+        device: metadata.dev(),
+        inode: metadata.ino(),
+        length: metadata.len(),
+        modified: (metadata.mtime(), metadata.mtime_nsec()),
+        changed: (metadata.ctime(), metadata.ctime_nsec()),
+    })
+}
+
+#[cfg(unix)]
+type StartupDigest = std::sync::OnceLock<(PathBuf, FileIdentity, String)>;
+
+pub(crate) fn executable_digest(
+    path: &Path,
+    file: &mut fs::File,
+    metadata_write: bool,
+) -> std::io::Result<String> {
+    #[cfg(unix)]
+    {
+        static STARTUP: StartupDigest = StartupDigest::new();
+        digest_with_startup(&STARTUP, path, file, metadata_write)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (path, metadata_write);
+        hash_file(file)
+    }
+}
+
+#[cfg(unix)]
+fn digest_with_startup(
+    startup: &StartupDigest,
+    path: &Path,
+    file: &mut fs::File,
+    metadata_write: bool,
+) -> std::io::Result<String> {
+    // Check the newly opened handle, never just the path or a persisted hash.
+    if !metadata_write {
+        if let Some((original, stamp, digest)) = startup.get() {
+            if original == path && identity(file).as_ref() == Some(stamp) {
+                return Ok(digest.clone());
+            }
+        }
+        return hash_file(file);
+    }
+    // Template build keys also require a fresh digest. Do not replace the
+    // startup observation or pay for a second pair of metadata reads.
+    if startup.get().is_some() {
+        return hash_file(file);
+    }
+    let before = identity(file);
+    let digest = hash_file(file)?;
+    if let Some(stamp) = before {
+        if identity(file).as_ref() == Some(&stamp) {
+            let _ = startup.set((path.to_owned(), stamp, digest.clone()));
+        }
+    }
+    Ok(digest)
+}
+
+fn hash_file(file: &mut fs::File) -> std::io::Result<String> {
     let mut hasher = Sha256::new();
     let mut buffer = [0_u8; 8192];
     loop {
@@ -792,6 +872,50 @@ mod tests {
     use std::sync::Arc;
     use std::thread;
     use uuid::Uuid;
+
+    #[cfg(unix)]
+    #[test]
+    fn executable_snapshot_skips_only_a_verified_second_read() {
+        use std::io::Seek;
+        let cache = super::StartupDigest::new();
+        let path = std::env::temp_dir().join(format!("executable-{}", Uuid::new_v4()));
+        fs::write(&path, b"build-one").unwrap();
+        let digest = |startup| {
+            let mut file = fs::File::open(&path).unwrap();
+            let value = super::digest_with_startup(&cache, &path, &mut file, startup).unwrap();
+            (value, file.stream_position().unwrap())
+        };
+        let original_mtime = fs::metadata(&path).unwrap().modified().unwrap();
+        let first = digest(false);
+        assert_eq!(first.1, 9);
+        assert!(cache.get().is_none());
+        assert_eq!(digest(true), first);
+        let second = digest(false);
+        assert_eq!(second.0, first.0);
+        let verified = cache.get().is_some();
+        assert_eq!(second.1, if verified { 0 } else { 9 });
+        assert_eq!(digest(true), first);
+
+        fs::write(&path, b"changed build").unwrap();
+        let edited = digest(false);
+        assert_ne!(edited.0, first.0);
+        assert_eq!(edited.1, 13);
+
+        // Match both size and mtime at the same path while changing the inode.
+        let replacement = path.with_extension("next");
+        fs::write(&replacement, b"build-two").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&replacement)
+            .unwrap()
+            .set_modified(original_mtime)
+            .unwrap();
+        fs::rename(replacement, &path).unwrap();
+        let replaced = digest(false);
+        assert_ne!(replaced.0, first.0);
+        assert_eq!(replaced.1, 9);
+        fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn lock_creation_retries_only_platform_contention() {
