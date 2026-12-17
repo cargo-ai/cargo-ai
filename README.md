@@ -1,8 +1,8 @@
 # cargo-ai™
 
 [![Latest release v0.6.1](https://img.shields.io/badge/release-v0.6.1-blue)](https://github.com/cargo-ai/cargo-ai/releases/tag/v0.6.1)
-[![v0.6.1 source checks (GitHub + local Mac)](./docs/release-checks/0.6.1.svg)](https://github.com/cargo-ai/cargo-ai/releases/tag/v0.6.1#test-coverage)
-[![v0.6.1 registry installs (GitHub + local Mac)](./docs/release-checks/0.6.1-registry.svg)](https://github.com/cargo-ai/cargo-ai/releases/tag/v0.6.1#test-coverage)
+[![v0.6.1 source checks (GitHub + local Mac)](./docs/release-checks/0.6.1.svg)](./docs/testing-and-release-qualification.md#061-recorded-results)
+[![v0.6.1 registry installs (GitHub + local Mac)](./docs/release-checks/0.6.1-registry.svg)](./docs/testing-and-release-qualification.md#061-recorded-results)
 
 **Test coverage** · Mistral is supported and tested offline. It was excluded from live testing for v0.6.1.
 
@@ -11,7 +11,7 @@
 
 | Check | Recorded result |
 |---|---|
-| Source checks | [21/21 passed](https://github.com/cargo-ai/cargo-ai/releases/tag/v0.6.1#test-coverage). [GitHub ran 20 checks](https://github.com/cargo-ai/cargo-ai/actions/runs/50069468226/attempts/2). The sample package passed on a [local Mac](https://github.com/cargo-ai/cargo-ai/releases/download/v0.6.1/macos-verification.txt) after GitHub could not assign it a runner. The hosted summary remains blocked. |
+| Source checks | [21/21 passed](./docs/testing-and-release-qualification.md#061-recorded-results). [GitHub ran 20 checks](https://github.com/cargo-ai/cargo-ai/actions/runs/50069468226/attempts/2). The sample package passed on a [local Mac](https://github.com/cargo-ai/cargo-ai/releases/download/v0.6.1/macos-verification.txt) after GitHub could not assign it a runner. The hosted summary remains blocked. |
 | Live providers | OpenAI, Anthropic, Gemini, xAI and TypeSafe Jev passed. |
 | Registry installation | Fresh installs passed on [Linux](https://github.com/cargo-ai/cargo-ai/actions/runs/50102067682/job/154476035432), [Windows](https://github.com/cargo-ai/cargo-ai/actions/runs/50102067682/job/154476035130) and a [local Mac](https://github.com/cargo-ai/cargo-ai/releases/download/v0.6.1/registry-macos-verification.txt). Each verified the same crates.io archive, version 0.6.1, Cargo dispatch and a local action. The [GitHub summary](https://github.com/cargo-ai/cargo-ai/actions/runs/50102067682) remains blocked because no Mac runner was available. |
 
