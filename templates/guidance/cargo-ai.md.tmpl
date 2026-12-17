@@ -198,6 +198,10 @@ For published packages, keep the contract narrow:
 - If added assets are more than trivial in size, run `cargo ai package` and inspect the reported package, archive, and request sizes before treating the project as publish-ready.
 - If the package is approaching the current publish ceiling, call that out and recommend excluding non-essential assets before publishing.
 
+## Rebuild a standalone agent
+
+Use `--keep-project` when hatching. Before editing, copy the entire generated project out of Cargo AI Home, including the hidden `.agentcfg` file and the `runtime/` directory. Run `cargo build --release` in the copy. Keep any external tools and assets the agent uses.
+
 ## Validation Loop
 
 1. Create or update one JSON definition at a time.

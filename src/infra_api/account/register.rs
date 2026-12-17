@@ -4,7 +4,7 @@
 // Body includes explicit consent to reactivation and pending-deletion cancellation.
 //
 // Notes:
-// - We do NOT send the API Gateway event wrapper. Only the JSON body the Lambda parses.
+// - Send the registration request as a JSON object.
 // - This client surfaces the raw JSON returned by the service (success or failure)
 //   and avoids interpreting application-level status at this stage.
 

@@ -235,6 +235,8 @@ By default, a root and its descendants share these safety limits:
 
 The CLI and newly generated agents supervise local `exec` commands. A timeout or cancellation starts cleanup of the command and its attached descendants, including those still holding output pipes. On Unix a separate process watches the caller and stops the group if the caller disappears. On Windows a helper waits for assignment to a job before starting the command. If the caller disappears during setup, the helper exits without starting the command. After assignment, closing the last job handle stops the attached processes. A forced exit can prevent any final status.
 
+If a command starts helpers, wait for the helpers you need before the command returns. Cleanup can stop attached helpers even when the command exits successfully. In machine mode, unconfirmed cleanup can turn an otherwise successful operation into a `cli.execution_incomplete` error.
+
 A separate session or a process outside the owned group or job can continue. Cleanup cannot undo a file write or recall a remote request. If cleanup is unconfirmed or the caller disappeared, check for remaining work and earlier effects before retrying. Rebuild older standalone agents to pick up this behavior.
 
 A parent may capture whether a child succeeded or failed, but it cannot automatically merge or read the child's structured top-level result. Design an explicit external artifact or tool-mediated handoff if a later parent step needs child-produced data.
