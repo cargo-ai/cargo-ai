@@ -11,8 +11,9 @@ advertising upload protocol 2. Local retention and local status work offline.
 
 A passive query in 0.6.0 reads existing v1 history without migrating the database.
 The first writable open migrates it to schema v2, including an ordinary tracked
-run with cloud analytics off. Upgrade the CLI and rebuild or re-hatch generated
-agents that record into that Home. A 0.5.0 binary rejects the migrated store and
+run with cloud analytics off. Before recording new runs, upgrade the CLI
+and re-hatch all agents that record into that Home. Preserve and reapply custom
+edits. A 0.5.0 binary rejects the migrated store and
 an older agent can continue running with gaps in usage history. The private
 v1 recovery image contains only records committed before migration.
 
