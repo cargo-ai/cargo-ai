@@ -4,13 +4,15 @@
 [![v0.6.0 source checks (GitHub + local Mac)](./docs/release-checks/0.6.0.svg)](https://github.com/cargo-ai/cargo-ai/releases/tag/v0.6.0#release-checks)
 [![v0.6.0 Registry Installation](https://img.shields.io/github/check-runs/cargo-ai/cargo-ai/2bcf1ad8a2465ffd2c25d8538040a4c6d19a25cd?nameFilter=Registry%20installation%20summary&label=v0.6.0%20Registry%20Installation)](https://github.com/cargo-ai/cargo-ai/actions/runs/46709191965)
 
+**Test coverage** · Mistral is supported. We excluded it from live testing for v0.6.0.
+
 <details>
 <summary>Verified release checks — v0.6.0</summary>
 
 | Check | Recorded result |
 |---|---|
 | Source checks | [21/21 passed](https://github.com/cargo-ai/cargo-ai/releases/tag/v0.6.0#release-checks) on the released source. GitHub ran 18 checks. Generated agents, CLI installation and Animal Patrol passed on an isolated Apple Silicon Mac after [three hosted jobs could not start](https://github.com/cargo-ai/cargo-ai/actions/runs/46669270144/attempts/2). |
-| Live providers | OpenAI, Anthropic, Gemini, xAI and TypeSafe Jev passed. Optional Mistral was excluded from live testing for this release. |
+| Live providers | OpenAI, Anthropic, Gemini, xAI and TypeSafe Jev passed. |
 | Registry installation | Fresh installs of the published crate passed on [Linux](https://github.com/cargo-ai/cargo-ai/actions/runs/46709191965/job/142863685975) · [macOS](https://github.com/cargo-ai/cargo-ai/actions/runs/46709191965/job/142863685926) · [Windows](https://github.com/cargo-ai/cargo-ai/actions/runs/46709191965/job/142863685798). Each machine verified version 0.6.0, the source commit, Cargo invocation and a local action. |
 
 </details>
@@ -188,7 +190,7 @@ Provider capabilities differ. Unsupported input or action combinations fail expl
 | [Google Gemini](./docs/providers/gemini.md) | Native Interactions API with a Gemini API key |
 | [xAI](./docs/providers/xai.md) | Responses API with an xAI API key |
 | [TypeSafe Jev](./docs/providers/typesafe.md) | Text/URL-text Choice and explicit rubric Score through an API-key profile |
-| [Mistral](./docs/providers/mistral.md) | Chat Completions API with a Mistral API key |
+| [Mistral](./docs/providers/mistral.md) | Chat Completions API with a Mistral API key. [Offline tests only](./docs/providers/mistral.md#test-coverage) for 0.6.1. |
 | [Ollama](./docs/providers/ollama.md) | Locally operated OpenAI-compatible server |
 
 TypeSafe Jev support is introduced in [0.4.2](./releases/0.4.2.md) for local and hatched Choice/Score workflows; see [release status](./docs/testing-and-release-qualification.md#release-status) for publication availability. New rubric definitions opt into `2026-09-19.r1`; hosted storage of that revision is deferred. Ordinary scaffolds retain `2026-09-09.r1`. See [TypeSafe setup](./docs/providers/typesafe.md) for the complete limits and profile-aware hatch checks.

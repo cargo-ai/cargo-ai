@@ -4,6 +4,8 @@
 
 Development CI supplies automatic PR and `develop` feedback. Product Qualification is the on-demand umbrella for an exact candidate, with or without a release. Qualification never tags or publishes. Changes affecting runtime, installation, security or native behavior still need their selected deeper proof before integration.
 
+**Test coverage** · The final 0.6.1 checks cover Mistral offline and exclude it from live testing. A passing result covers the selected checks.
+
 ## Entry points
 
 | Workflow | Trigger and purpose |
@@ -291,7 +293,7 @@ workflow dispatch
   `-- complete after every selected job finishes
 ```
 
-Store these non-secret repository variables under **Settings → Secrets and variables → Actions → Variables**. Set a value to the exact lowercase string `true` to enroll that supplemental provider; leave it unset or set it to `false` to leave it unconfigured:
+Store these non-secret repository variables under **Settings → Secrets and variables → Actions → Variables**. Use lowercase `true` to enroll a supplemental provider. Set `false` to exclude it deliberately or leave it unset if it is not configured.
 
 - `LIVE_GEMINI_ENABLED`
 - `LIVE_XAI_ENABLED`
@@ -317,9 +319,9 @@ The live tests write each selected key to a temporary isolated profile through s
 
 Integration policy should require Development checks and Development security / Security audit on ordinary pull requests, plus any stronger native evidence selected for the change. Release readiness requires the protected Product qualification summary. Changing repository rules requires separate authorization; workflow edits alone do not configure protections. Package evidence records Cargo AI commit, optional baseline commit, package repository/commit, logical OS, runner image/version, architecture, declaration digest, workflow ref, classification, and result. It must never contain prompts, model output, tokens, raw provider bodies, Cargo AI Home state, or package runtime data.
 
-The protected aggregate job writes the canonical human-readable dashboard directly to the GitHub Actions run summary. Open the Cargo AI repository, select **Actions**, select **Product Qualification**, and open a run's **Summary** page. When required proof passes, the headline says **Product Qualification: Passed**. The front table shows required product, package and primary-provider evidence; supplemental providers appear inside **Supplemental provider details**. Rows link to their producing jobs.
+The protected aggregate job writes the canonical human-readable dashboard directly to the GitHub Actions run summary. Open the Cargo AI repository, select **Actions**, select **Product Qualification**, and open a run's **Summary** page. When every selected check passes, the headline says **Product Qualification: Passed**. A coverage note below the headline names providers explicitly excluded with `false` after the summary verifies the skip. These providers do not count as attempts or passes. The main table shows required product, package and primary provider evidence. Expand **Supplemental provider details** for other provider results and job links.
 
-OpenAI and Anthropic must pass. An enrolled Gemini, Mistral, xAI or TypeSafe Jev probe may instead report **not verified — rate limited** when its completed isolated usage record positively classifies HTTP 429 as `ratelimited`. That qualified warning leaves its job, aggregate and overall workflow successful when every other obligation passes; the unsuccessful service result remains in collapsed details. Auth/configuration errors, malformed responses, unknown errors, timeouts, arbitrary 5xx responses, harness failures and missing/stale/cancelled evidence still block. Unenrolled supplemental providers are `not configured`, never passed. The legacy `LIVE_ANTHROPIC_ENABLED` flag cannot disable required Anthropic proof.
+OpenAI and Anthropic must pass. An enrolled Gemini, Mistral, xAI or TypeSafe Jev probe may instead report **not verified — rate limited** when its completed isolated usage record positively classifies HTTP 429 as `ratelimited`. If all other obligations pass, the job and workflow succeed. The summary says **Passed with warnings** and names the affected providers above the table. The details retain the individual results. Auth/configuration errors, malformed responses, unknown errors, timeouts, arbitrary 5xx responses, harness failures and missing/stale/cancelled evidence still block. An unset switch appears as `not configured`. An unexpected live result from a disabled provider blocks qualification. The legacy `LIVE_ANTHROPIC_ENABLED` flag cannot disable required Anthropic proof.
 
 Qualification uses an explicit report mode and sanitized candidate/provider/run/attempt/probe-bound records. Standalone Live Provider Conformance and the umbrella use the same probe helper and policy: required providers must pass; a positively classified supplemental rate limit is reported as not verified. Direct live test invocations remain strict. The policy does not substitute providers or turn unavailable evidence into a model pass; the bounded retry behavior below applies to both workflow entry points. Earlier failed workflow runs retain their original conclusions.
 

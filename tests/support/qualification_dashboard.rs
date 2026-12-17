@@ -290,6 +290,8 @@ pub fn render(input: &Inputs) -> Result<(String, bool)> {
     let needs = needs.unwrap_or_default();
     let mut seen = HashSet::new();
     let mut providers = Vec::new();
+    let mut excluded = Vec::new();
+    let mut limited = Vec::new();
     for provider in PROVIDERS {
         let label = policy::label(provider);
         let mut evidence = aggregate(
@@ -365,6 +367,14 @@ pub fn render(input: &Inputs) -> Result<(String, bool)> {
             Ok(decision) => {
                 evidence.status = decision.status;
                 providers_ok &= decision.accepted;
+                // Only a validated skip can be reported as an intentional exclusion.
+                if decision.status == Status::NotConfigured && enrollment == "false" {
+                    excluded.push(label);
+                    continue;
+                }
+                if decision.status == Status::Unverified {
+                    limited.push(label);
+                }
             }
             Err(_) => {
                 if !matches!(evidence.status, Status::Fail | Status::Cancelled) {
@@ -390,12 +400,30 @@ pub fn render(input: &Inputs) -> Result<(String, bool)> {
     let mut lines = vec![
         "## Cargo AI Product Qualification".into(),
         "".into(),
-        if qualified {
-            "> ✅ **Product Qualification: Passed**".into()
-        } else {
+        if !qualified {
             BLOCKED.into()
+        } else if !limited.is_empty() {
+            "> ⚠️ **Product Qualification: Passed with warnings**".into()
+        } else {
+            "> ✅ **Product Qualification: Passed**".into()
         },
         "".into(),
+    ];
+    if !excluded.is_empty() {
+        lines.push(format!(
+            "**Test coverage** · Live testing excludes {}",
+            excluded.join(", ")
+        ));
+        lines.push(String::new());
+    }
+    if !limited.is_empty() {
+        lines.push(format!(
+            "⚠️ Rate limits prevented live verification for {}",
+            limited.join(", ")
+        ));
+        lines.push(String::new());
+    }
+    lines.extend([
         format!("- Candidate: [`{candidate}`](https://github.com/{repo}/commit/{candidate})"),
         format!(
             "- Workflow run: [#{} (attempt {attempt})]({url})",
@@ -405,7 +433,7 @@ pub fn render(input: &Inputs) -> Result<(String, bool)> {
         "".into(),
         "| Direction | Check | Policy | Status | Scope | Completed (UTC) | Evidence |".into(),
         "| --- | --- | --- | --- | --- | --- | --- |".into(),
-    ];
+    ]);
     for (check, scope) in [
         (
             "CLI and workflow conformance",
@@ -483,27 +511,34 @@ pub fn render(input: &Inputs) -> Result<(String, bool)> {
             ],
         );
     }
-    lines.extend(
-        [
-            "",
-            "<details>",
-            "<summary>Supplemental provider details</summary>",
-            "",
-            "| Provider | Result | Evidence |",
-            "| --- | --- | --- |",
-        ]
-        .map(str::to_string),
-    );
-    for (provider, evidence) in providers.iter().filter(|(p, _)| !policy::required(p)) {
-        row(
-            &mut lines,
-            &[
-                policy::label(provider),
-                evidence.status.label(),
-                &evidence.links,
-            ],
+    let mut supplemental = providers
+        .iter()
+        .filter(|(p, _)| !policy::required(p))
+        .peekable();
+    if supplemental.peek().is_some() {
+        lines.extend(
+            [
+                "",
+                "<details>",
+                "<summary>Supplemental provider details</summary>",
+                "",
+                "| Provider | Result | Evidence |",
+                "| --- | --- | --- |",
+            ]
+            .map(str::to_string),
         );
+        for (provider, evidence) in supplemental {
+            row(
+                &mut lines,
+                &[
+                    policy::label(provider),
+                    evidence.status.label(),
+                    &evidence.links,
+                ],
+            );
+        }
+        lines.extend([String::new(), "</details>".into()]);
     }
-    lines.extend(["", "</details>", "", "JUnit and provenance artifacts remain the durable evidence. This summary contains no provider credentials or raw provider responses.", ""].map(str::to_string));
+    lines.extend(["", "JUnit and provenance artifacts remain the durable evidence. This summary contains no provider credentials or raw provider responses.", ""].map(str::to_string));
     Ok((lines.join("\n"), qualified))
 }

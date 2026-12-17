@@ -50,6 +50,7 @@ When selecting a model provider:
 - Jev Score uses opt-in `2026-09-19.r1` with 2–10 ordered nonblank rubric levels, inclusive finite numeric bounds and a field description. Bounds alone are not a Score. New rubric definitions support local/hatched execution; hosted storage is deferred. Ordinary scaffolds stay on `2026-09-09.r1`. Explain this before account saving/sharing.
 - Use `hatch NAME --config FILE --check --profile jev` for declared profile compatibility. The assessment uses metadata without secrets/inference and does not certify live availability, credentials, token fit, judgment quality or dynamic inputs/steps. Runtime checks actual invocations; the target is not a runtime lock. See `examples/jev-choice-score.json`.
 
+- Cargo AI supports Mistral. The final 0.6.1 checks exclude Mistral from live testing. Offline tests cannot verify the live API. Confirm API access and model availability for the selected workspace.
 - `mistral` uses Mistral's hosted Chat Completions API and requires an `api_key` profile or explicit token
 - `openai` supports direct API-key profiles and the OpenAI-only account-session flow
 - `ollama` supports local no-token operation and optional API-key-compatible endpoints
