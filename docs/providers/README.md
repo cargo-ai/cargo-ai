@@ -7,6 +7,8 @@ authentication choices outside agent definitions. The person running an agent
 selects the profile; the authoring assistant does not select the runtime
 provider.
 
+**Test coverage** · Cargo AI supports [Mistral](./mistral.md#test-coverage). The final 0.6.1 checks cover it offline and exclude it from live testing.
+
 ## Choose A Provider
 
 | Provider guide | `--server` | Default inference transport | Authentication | Cargo AI input support |

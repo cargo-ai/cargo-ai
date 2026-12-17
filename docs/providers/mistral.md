@@ -6,14 +6,19 @@ Use `--server mistral` for hosted Mistral models through Mistral's Chat
 Completions API. This adapter requires `auth = "api_key"`; `none` and
 `openai_account` are not valid Mistral auth modes.
 
+## Test coverage
+
+Cargo AI supports Mistral. The final 0.6.1 checks exclude it from live testing.
+Offline tests exercise the adapter against simulated responses. They cannot
+verify end-to-end behavior with the live API, your model or your account.
+
 ## Set Up The Profile
 
-Activate Mistral Studio, create an API key, and choose a model that the
-workspace can access. Mistral's current setup guide says Free mode is enabled
-by default without a credit card, subject to usage and rate limits, and
-documents secure key creation. See
-[Activate Studio and generate an API key](https://docs.mistral.ai/getting-started/quickstarts/studio/activate-and-generate-api-key).
-Verified: 2026-08-30.
+[Create a Mistral API key](https://docs.mistral.ai/getting-started/quickstarts/studio/activate-and-generate-api-key).
+Check that your workspace has API access and can use the selected model.
+Having a key alone does not confirm available API usage. See
+[Mistral’s API error guide](https://docs.mistral.ai/resources/error-glossary)
+for billing and access errors.
 
 ```bash
 cargo ai profile add mistral-api \
@@ -60,8 +65,8 @@ and validates the returned JSON locally before actions run. A schema rejection
 does not cause Cargo AI to weaken the schema, change models, switch providers,
 or run downstream actions.
 
-The provider lane verifies representative Mistral wiring and the failure
-boundary; it is not certification of every Mistral model/schema combination.
+Offline tests check request handling and how the adapter handles failures.
+Validate your model and schema together before relying on them.
 
 ## Credential Safety
 

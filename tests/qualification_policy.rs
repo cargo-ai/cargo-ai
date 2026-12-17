@@ -389,12 +389,57 @@ impl Dashboard {
 }
 
 #[test]
+fn coverage_note_requires_an_explicit_and_verified_skip() {
+    for mode in ["skipped", "invalid", "unexpected", "stale", "failure"] {
+        let mut data = Dashboard::new();
+        data.env
+            .insert("LIVE_MISTRAL_ENABLED".into(), "false".into());
+        let job = data.jobs["jobs"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|job| job["name"] == "Live Mistral conformance")
+            .unwrap();
+        if mode != "unexpected" {
+            job["conclusion"] = json!("skipped");
+            data.needs["live_mistral"]["result"] = json!("skipped");
+            if mode != "stale" {
+                data.needs["live_mistral"]["outputs"] = json!({});
+            }
+        }
+        if mode == "invalid" {
+            data.env
+                .insert("LIVE_MISTRAL_ENABLED".into(), "FALSE".into());
+        }
+        if mode == "failure" {
+            data.outcome("openai", "failure");
+        }
+        let (out, summary) = data.run();
+        assert_eq!(out.status.success(), mode == "skipped", "{mode}: {summary}");
+        assert_eq!(
+            summary.contains("Live testing excludes Mistral"),
+            matches!(mode, "skipped" | "failure")
+        );
+        assert_eq!(summary.contains("BLOCKED"), mode != "skipped");
+    }
+}
+
+#[test]
 fn actual_dashboard_requires_complete_correlated_evidence_and_collapses_supplemental_details() {
     let mut happy = Dashboard::new();
     happy.outcome("mistral", "rate_limited");
     let (output, summary) = happy.run();
     assert!(output.status.success());
-    let headline = summary.find("Product Qualification: Passed").unwrap();
+    let headline = summary
+        .find("Product Qualification: Passed with warnings")
+        .unwrap();
+    assert!(!summary.contains("✅ **Product Qualification: Passed**"));
+    assert!(
+        summary
+            .find("Rate limits prevented live verification for Mistral")
+            .unwrap()
+            < summary.find("<details>").unwrap()
+    );
     let details = summary.find("<details>").unwrap();
     assert!(headline < details && summary.find("not verified").unwrap() > details);
     assert!(summary.contains("✅ pass") && summary.contains("⚠️ not verified — rate limited"));
@@ -482,7 +527,14 @@ fn actual_dashboard_requires_complete_correlated_evidence_and_collapses_suppleme
     skipped.needs["live_mistral"] = json!({"result":"skipped","outputs":{}});
     let (output, summary) = skipped.run();
     assert!(output.status.success());
-    assert!(summary.contains("not configured"));
+    let note = "Live testing excludes Mistral";
+    assert!(summary.contains("✅ **Product Qualification: Passed**"));
+    assert!(summary.find(note).unwrap() < summary.find("- Candidate:").unwrap());
+    assert_eq!(summary.matches("Mistral").count(), 1);
+    skipped.env.remove("LIVE_MISTRAL_ENABLED");
+    let (output, summary) = skipped.run();
+    assert!(output.status.success());
+    assert!(summary.contains("not configured") && !summary.contains(note));
     // Unenrollment may explain an absent job, never duplicate or contradictory jobs.
     for case in 0..3 {
         let mut bad = Dashboard::new();
@@ -1055,7 +1107,7 @@ fn jev_dashboard_distinguishes_pass_partial_warning_and_unconfigured() {
     disabled.needs["live_typesafe"] = json!({"result":"skipped","outputs":{}});
     let (result, summary) = disabled.run();
     assert!(result.status.success());
-    assert!(summary.contains("not configured"));
+    assert!(summary.contains("Live testing excludes TypeSafe Jev"));
     for mode in ["missing", "partial", "unenrolled", "malformed"] {
         let mut data = Dashboard::new();
         match mode {
