@@ -6,6 +6,7 @@ Read what changed and any compatibility or upgrade guidance for each version. A 
 
 | Version | Highlights |
 | --- | --- |
+| [0.6.1](./0.6.1.md) | Faster repeat builds and run history, improved cancellation of local commands |
 | [0.6.0](./0.6.0.md) | Shared usage database upgrade, rolling local history, opt-in resumable analytics sync and native build improvements |
 | [0.5.0](./0.5.0.md) | Machine contracts, portable actions, structured results, authorized artifacts and native AI roles |
 | [0.4.5](./0.4.5.md) | Usage attribution by environment, package, package location, agent and consuming workspace |

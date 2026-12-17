@@ -1,6 +1,6 @@
 // src/infra_api/account.rs
 //
-// Account operations against cargo-ai-infra.
+// Account operations for the Cargo AI API.
 // Keep this module free of CLI concerns so it can be extracted into a library later.
 
 use crate::cargo_ai_metadata;
