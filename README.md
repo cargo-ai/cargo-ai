@@ -1,25 +1,25 @@
 # cargo-ai™
 
-[![Latest release v0.6.0](https://img.shields.io/badge/release-v0.6.0-blue)](https://github.com/cargo-ai/cargo-ai/releases/tag/v0.6.0)
-[![v0.6.0 source checks (GitHub + local Mac)](./docs/release-checks/0.6.0.svg)](https://github.com/cargo-ai/cargo-ai/releases/tag/v0.6.0#release-checks)
-[![v0.6.0 Registry Installation](https://img.shields.io/github/check-runs/cargo-ai/cargo-ai/2bcf1ad8a2465ffd2c25d8538040a4c6d19a25cd?nameFilter=Registry%20installation%20summary&label=v0.6.0%20Registry%20Installation)](https://github.com/cargo-ai/cargo-ai/actions/runs/46709191965)
+[![Latest release v0.6.1](https://img.shields.io/badge/release-v0.6.1-blue)](https://github.com/cargo-ai/cargo-ai/releases/tag/v0.6.1)
+[![v0.6.1 source checks (GitHub + local Mac)](./docs/release-checks/0.6.1.svg)](https://github.com/cargo-ai/cargo-ai/releases/tag/v0.6.1#test-coverage)
+[![v0.6.1 registry installs (GitHub + local Mac)](./docs/release-checks/0.6.1-registry.svg)](https://github.com/cargo-ai/cargo-ai/releases/tag/v0.6.1#test-coverage)
 
-**Test coverage** · Mistral is supported. We excluded it from live testing for v0.6.0.
+**Test coverage** · Mistral is supported and tested offline. It was excluded from live testing for v0.6.1.
 
 <details>
-<summary>Verified release checks — v0.6.0</summary>
+<summary>Verified release checks — v0.6.1</summary>
 
 | Check | Recorded result |
 |---|---|
-| Source checks | [21/21 passed](https://github.com/cargo-ai/cargo-ai/releases/tag/v0.6.0#release-checks) on the released source. GitHub ran 18 checks. Generated agents, CLI installation and Animal Patrol passed on an isolated Apple Silicon Mac after [three hosted jobs could not start](https://github.com/cargo-ai/cargo-ai/actions/runs/46669270144/attempts/2). |
+| Source checks | [21/21 passed](https://github.com/cargo-ai/cargo-ai/releases/tag/v0.6.1#test-coverage). [GitHub ran 20 checks](https://github.com/cargo-ai/cargo-ai/actions/runs/50069468226/attempts/2). The sample package passed on a [local Mac](https://github.com/cargo-ai/cargo-ai/releases/download/v0.6.1/macos-verification.txt) after GitHub could not assign it a runner. The hosted summary remains blocked. |
 | Live providers | OpenAI, Anthropic, Gemini, xAI and TypeSafe Jev passed. |
-| Registry installation | Fresh installs of the published crate passed on [Linux](https://github.com/cargo-ai/cargo-ai/actions/runs/46709191965/job/142863685975) · [macOS](https://github.com/cargo-ai/cargo-ai/actions/runs/46709191965/job/142863685926) · [Windows](https://github.com/cargo-ai/cargo-ai/actions/runs/46709191965/job/142863685798). Each machine verified version 0.6.0, the source commit, Cargo invocation and a local action. |
+| Registry installation | Fresh installs passed on [Linux](https://github.com/cargo-ai/cargo-ai/actions/runs/50102067682/job/154476035432), [Windows](https://github.com/cargo-ai/cargo-ai/actions/runs/50102067682/job/154476035130) and a [local Mac](https://github.com/cargo-ai/cargo-ai/releases/download/v0.6.1/registry-macos-verification.txt). Each verified the same crates.io archive, version 0.6.1, Cargo dispatch and a local action. The [GitHub summary](https://github.com/cargo-ai/cargo-ai/actions/runs/50102067682) remains blocked because no Mac runner was available. |
 
 </details>
 
-[Release notes](https://github.com/cargo-ai/cargo-ai/releases/tag/v0.6.0) · [Documentation at v0.6.0](https://github.com/cargo-ai/cargo-ai/tree/v0.6.0/docs) · [Release testing](./docs/testing-and-release-qualification.md#release-status)
+[Release notes](https://github.com/cargo-ai/cargo-ai/releases/tag/v0.6.1) · [Documentation at v0.6.1](https://github.com/cargo-ai/cargo-ai/tree/v0.6.1/docs) · [Release testing](./docs/testing-and-release-qualification.md#release-status)
 
-**New in 0.6.0** — Choose a rolling window for local usage history and resume interrupted cloud analytics sync. Before upgrading a shared Cargo-AI Home, [read how to update the CLI and generated agents together](./releases/0.6.0.md#upgrade-binaries-that-share-a-home).
+**New in 0.6.1** — Reuse compiled code for faster rebuilds, browse recent runs faster and get better cleanup when cancelling local commands. [Update the CLI and regenerate your agents](./releases/0.6.1.md#upgrade) to get the new command handling.
 
 Development status: [![Development CI](https://github.com/cargo-ai/cargo-ai/actions/workflows/development-ci.yml/badge.svg?branch=develop&event=push)](https://github.com/cargo-ai/cargo-ai/actions/workflows/development-ci.yml?query=branch%3Adevelop)
 
@@ -238,7 +238,7 @@ Runnable repository examples include [adder_test.json](./adder_test.json) and [w
 
 ## Releases
 
-The [release history](./releases/README.md) lists changes and upgrade guidance by version. The [0.6.0 release notes](./releases/0.6.0.md) cover shared usage database migration, optional expiry, cloud sync and native build improvements. [Release verification](./docs/testing-and-release-qualification.md#release-status) records the published source and installation results.
+The [release history](./releases/README.md) lists changes and upgrade guidance by version. See the [0.6.1 upgrade instructions](./releases/0.6.1.md#upgrade), including the [shared usage database migration](./releases/0.6.0.md#upgrade-binaries-that-share-a-home) for users moving from 0.5.x or earlier. [Release verification](./docs/testing-and-release-qualification.md#release-status) records the published source and installation results.
 
 ## Project Status
 
