@@ -58,7 +58,9 @@ cargo install cargo-ai
 
 A new pre-1.0 minor line can mark a larger product milestone or meaningful migration risk. Compatible additions and fixes can ship on the current line. See [Versioning](../../VERSIONING.md).
 
-When moving from 0.5.x or earlier to 0.6.x, upgrade the CLI and rebuild or re-hatch generated agents that record usage in the same Cargo-AI Home. A passive query leaves v1 history in place. The first writable open, including an ordinary tracked run, migrates it to schema v2. Older binaries reject the migrated store and can leave gaps in recorded usage. The recovery image contains the history committed before migration. See the [0.6.0 upgrade notes](../../releases/0.6.0.md#upgrade-binaries-that-share-a-home).
+To update standalone agents, save custom edits and run `cargo ai hatch` again from each definition with the updated CLI. Reapply your edits to the new projects. Recompiling older generated source keeps the old runtime.
+
+When moving from 0.5.x or earlier to 0.6.x, update the CLI and all generated agents that record usage in the same Cargo-AI Home before resuming tracked work. A passive query leaves v1 history in place. The first writable open, including an ordinary tracked run, migrates it to schema v2. Older binaries reject the migrated store and can leave gaps in recorded usage. The recovery image contains the history committed before migration. See the [0.6.0 upgrade notes](../../releases/0.6.0.md#upgrade-binaries-that-share-a-home).
 
 For `0.3.x → 0.4.0`, review the [release notes](../../releases/0.4.0.md) for definition and command migration. Existing generated agents may report that they are out of sync with local Cargo-AI metadata until they are re-hatched.
 

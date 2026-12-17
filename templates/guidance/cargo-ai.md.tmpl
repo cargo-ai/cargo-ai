@@ -200,7 +200,9 @@ For published packages, keep the contract narrow:
 
 ## Rebuild a standalone agent
 
-Use `--keep-project` when hatching. Before editing, copy the entire generated project out of Cargo AI Home, including the hidden `.agentcfg` file and the `runtime/` directory. Run `cargo build --release` in the copy. Keep any external tools and assets the agent uses.
+To upgrade the runtime, save any custom source edits, re-hatch the definition with the updated CLI and reapply your edits. Building an older saved project keeps its original runtime.
+
+To retain the new source, use `--keep-project` when hatching. Before editing, copy the entire generated project out of Cargo AI Home, including the hidden `.agentcfg` file and the `runtime/` directory. Run `cargo build --release` in the copy. Keep any external tools and assets the agent uses.
 
 ## Validation Loop
 
