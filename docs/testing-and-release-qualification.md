@@ -70,6 +70,14 @@ Artifacts retain compiler-reported dependency identities/features, installation 
 
 ## Release status
 
+### 0.6.1 recorded results
+
+The [cargo-ai 0.6.1 crate](https://crates.io/crates/cargo-ai/0.6.1) matches [the tagged release](https://github.com/cargo-ai/cargo-ai/releases/tag/v0.6.1) at `999446bf756a5eb0e66c4a2225a02b42d56d188a`. Its SHA-256 is `793275a847da2eb3f0a18f35cb3566cca0a8c6e49bd8af6ee1277f39c8129ba5`. The [upgrade instructions](../releases/0.6.1.md#upgrade) explain when to regenerate standalone agents.
+
+All 21 selected source checks passed. [GitHub supplied 20 results](https://github.com/cargo-ai/cargo-ai/actions/runs/50069468226/attempts/2), including nine native jobs, five package checks, the security audit and five live providers. GitHub could not assign a Mac for the sample package on either attempt, so the hosted summary remains blocked. The same sample package check passed on an isolated [local Apple Silicon Mac](https://github.com/cargo-ai/cargo-ai/releases/download/v0.6.1/macos-verification.txt). OpenAI, Anthropic, Gemini, xAI and TypeSafe Jev passed their live checks. Mistral was tested offline only.
+
+Fresh installs passed on [Linux](https://github.com/cargo-ai/cargo-ai/actions/runs/50102067682/job/154476035432), [Windows](https://github.com/cargo-ai/cargo-ai/actions/runs/50102067682/job/154476035130) and a [local Mac](https://github.com/cargo-ai/cargo-ai/releases/download/v0.6.1/registry-macos-verification.txt). Each verified the same crates.io archive, version 0.6.1, Cargo dispatch and a local action. The [GitHub summary](https://github.com/cargo-ai/cargo-ai/actions/runs/50102067682) remains blocked because no Mac runner was available.
+
 ### 0.6.0 recorded results
 
 On December 1, 2026, the published [cargo-ai 0.6.0 crate](https://crates.io/crates/cargo-ai/0.6.0) matched release commit `2bcf1ad8a2465ffd2c25d8538040a4c6d19a25cd` and SHA-256 `8f9448fad37aa17726c7e33a94c4e7b379d3788c031cd3327dfa1b55ba5da8b1`. The [release notes](../releases/0.6.0.md) explain the shared usage database upgrade.
