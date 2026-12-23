@@ -225,6 +225,25 @@ impl ProviderError {
         }
     }
 
+    // HTTP errors, stream failures and decoder messages may quote arbitrary input.
+    // Preserve the classification and usage facts without displaying provider prose.
+    pub(super) fn for_direct_text(mut self) -> Self {
+        match self.http_status {
+            Some(300..=399) => {
+                self.kind = ProviderErrorKind::InvalidResponse;
+                self.message = "Text transport refused a redirect.".into();
+            }
+            Some(status) => {
+                self.message = format!("Provider rejected the text request (HTTP {status}).");
+            }
+            None if self.kind == ProviderErrorKind::InvalidResponse => {
+                self.message = "Provider did not return a valid text response.".into();
+            }
+            None => {}
+        }
+        self
+    }
+
     pub(crate) fn invalid_response(provider: ProviderKind, message: impl Into<String>) -> Self {
         Self {
             usage: None,

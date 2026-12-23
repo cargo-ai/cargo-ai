@@ -25,7 +25,7 @@ mod package;
 mod packages;
 mod profile;
 mod requirements;
-mod run;
+pub(crate) mod run;
 pub(crate) mod runtime_common;
 mod tools;
 mod usage;
@@ -117,7 +117,7 @@ pub(crate) fn parse_cli(
     let profile = words
         .windows(2)
         .any(|pair| pair[0] == "profile" && pair[1] == "set");
-    cli_command(bin_name).try_get_matches_from(&args).map_err(|error| {
+    let matches = cli_command(bin_name).try_get_matches_from(&args).map_err(|error| {
         if !error.use_stderr() || !(confirmation || profile) {
             return error;
         }
@@ -127,7 +127,11 @@ pub(crate) fn parse_cli(
             "Invalid profile update arguments. Token sources --token, --stdin, --env and --clear-token are mutually exclusive. See `cargo ai profile set --help`."
         };
         clap::Error::raw(error.kind(), message)
-    })
+    })?;
+    if let Some(run) = matches.subcommand_matches("run") {
+        run::validate_text_model(run)?;
+    }
+    Ok(matches)
 }
 
 #[cfg(test)]

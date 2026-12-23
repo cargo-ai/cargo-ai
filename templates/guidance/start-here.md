@@ -4,7 +4,7 @@ Use this file when a user opens a blank folder and wants help creating their fir
 
 ## Thinking Controls
 
-Model selection works without a thinking setting. When a user requests one, inspect installed capabilities, then query exact choices with `cargo ai models thinking --profile NAME --model MODEL_ID --output-format json`. A profile or invocation may use `--thinking VALUE` or `--thinking-provider-default`; profile set also supports `--clear-thinking`. Choices depend on the model/connection and have no universal ordering. Unavailable choices use provider default with an explanation. See [Thinking Selection](agent-definition-contract.md#thinking-selection) for action revision `2026-10-01.r1`, inheritance, child forwarding and rebuild limits.
+A model ID is enough. Optionally use `cargo ai models list --profile NAME` to see what the connection reports, including Thinking levels when available. Use `cargo ai capabilities --output-format json` to check the `run` contract. When it advertises `text_thinking` version 1, `cargo ai run agent.json --profile NAME --model MODEL_ID --text-thinking high` requests exactly `high` for the root text pass. Replace `high` with `default` to omit the field even over a saved level. Skipping List works the same way. See [Thinking Selection](agent-definition-contract.md#thinking-selection) for details.
 
 ## Client Controls
 
@@ -152,4 +152,4 @@ For a native wrapper or script integration, check installed `cargo ai capabiliti
 The public [machine interface](https://github.com/cargo-ai/cargo-ai/blob/develop/docs/machine-interface.md) and [payload reference](https://github.com/cargo-ai/cargo-ai/blob/develop/docs/machine-payloads.md) describe these optional interfaces. Do not assume source documentation means an older installation or generated child has the capability.
 
 
-Use case-insensitive `--thinking on` / `off` for qualified Boolean controls, or `--thinking-choice VALUE` for an exact name such as literal `on`. Discovery supplies Boolean availability/default separately from named levels. Unsupported selections use provider default with a notice. See [Thinking Selection](agent-definition-contract.md#thinking-selection).
+Use case-insensitive `--thinking on` / `off` for qualified Boolean controls, or `--thinking-choice VALUE` for an exact name such as literal `on`. Discovery supplies Boolean availability/default separately from named levels. These ordinary flags can fall back to provider default with a notice. See [Thinking Selection](agent-definition-contract.md#thinking-selection).

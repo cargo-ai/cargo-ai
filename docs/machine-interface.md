@@ -61,6 +61,22 @@ Catalog-wide identity includes declared target definitions and resources; changi
 
 ## Thinking
 
+### Direct text requests
+
+Check `data.contracts` in `cargo ai capabilities --output-format json`. When the `run` entry advertises `text_thinking.version` 1, a client can request an exact level for the root text request. Pass arguments separately, as in this example for `cargo-ai`.
+
+```json
+["run", "agent.json", "--profile", "work", "--model", "model-b", "--text-thinking", "high", "--output-format", "json", "--output-schema-version", "1"]
+```
+
+`models list` is optional. Run accepts manual IDs and unlisted choices independently of discovery. Use `default` to omit the provider field even over a saved choice. Omitting the flag keeps existing selection rules. Discard old suggestions when changing the connection, model or operation.
+
+The option requires `--model` and a root text pass. It conflicts with other Thinking flags, client actions and native sessions. It affects no later steps or children. Use native request 4 `role_execution.request_choices` for authorized role calls. A passive child declaration does not advertise this direct option. If the installed command lacks the descriptor, explain that exact direct selection requires a supporting build. Never substitute a flag with different fallback behavior.
+
+Core attempts this inference at most once, including with `default`. It follows no redirects and never retries. A failure can follow a billable request. Inspect the [terminal outcome and grammar](machine-payloads.md#runtime-thinking) before considering another attempt.
+
+### Profile and ordinary invocation settings
+
 Use the advertised `models thinking` JSON contract to query one explicit model and connection. `--model MODEL_ID` is required; saved-profile and draft server/auth selectors match `models list`. Configurable results expose exact suggested choices, descriptions and any authoritative default; unsupported and unknown results retain their separate meanings. Native runtime7 permits retained and custom named choices independent of these suggestions, with exact policy and adapter enforcement. The query performs no inference or profile mutation. Default runs need no thinking catalog read. Connection/authentication errors remain errors; a valid query with unknown support can succeed without a choice list. See the [typed payload](machine-payloads.md#thinking-discovery).
 
 Profiles and invocations accept mutually exclusive `--thinking VALUE`, `--thinking-choice VALUE` and `--thinking-provider-default`; profile set also accepts conflicting `--clear-thinking`. The installed `run` capability descriptor declares tagged selection, terminal outcomes and action revision `2026-10-01.r1`. [Profile and action precedence](providers/README.md#thinking-selection) applies independently of model overrides.
@@ -78,6 +94,8 @@ cargo ai models list --server openai --auth api_key --stdin --output-format json
 cargo ai models list --server openai --auth openai_account --output-format json
 cargo ai models list --server ollama --auth none --output-format json
 ```
+
+Use each model's exact `id`. Optional `metadata.supported_reasoning_levels[].effort` values are suggestions reported by this connection. A missing list of levels leaves the ID usable. The separate `models thinking` command can consult additional evidence.
 
 Saved API-key discovery requires explicit `secret_store = "file"`. Keychain and legacy/unset stores are refused before lookup; use a draft stdin key or manual model entry. No-auth discovery reads no credentials. TypeSafe and unsupported custom endpoint layouts require manual entry. Saved profiles need no valid current model. Draft discovery creates no profile or home and persists no credentials/cache.
 
@@ -102,7 +120,7 @@ Cloud analytics and rolling retention use nested maintenance payload2 in the unc
 This development interface becomes available only in a build containing it. Integration does not publish a release or upgrade users. Application wrappers consume these contracts; Cargo AI owns runtime, configuration, authentication and provider requests.
 
 
-The same selection supports case-insensitive `--thinking on` / `off` and literal `--thinking-choice VALUE`. Discovery advertises qualified Boolean availability separately from named choices; [typed outcomes and runtime compatibility](machine-payloads.md#runtime-thinking) retain truthful default fallback. On/Off do not imply High/Low.
+Ordinary invocation flags support case-insensitive `--thinking on` / `off` and literal `--thinking-choice VALUE`. Discovery advertises qualified Boolean availability separately from named choices; [typed outcomes and runtime compatibility](machine-payloads.md#runtime-thinking) retain truthful default fallback. On/Off do not imply High/Low.
 
 ## Native roles and host control
 

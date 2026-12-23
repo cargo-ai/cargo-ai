@@ -335,7 +335,19 @@
       "pages_fetched": 20,
       "models": [
         {
-          "id": "fixture-model:latest",
+          "id": "fixture-model",
+          "name": null,
+          "metadata": {
+            "supported_reasoning_levels": [
+              { "effort": "low" },
+              { "effort": "high" }
+            ]
+          },
+          "metadata_source": "provider",
+          "invocation_access": "unverified"
+        },
+        {
+          "id": "fixture-without-levels",
           "name": null,
           "metadata": {},
           "metadata_source": "provider",

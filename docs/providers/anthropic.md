@@ -35,6 +35,16 @@ $env:ANTHROPIC_API_KEY | cargo ai profile set anthropic --stdin
 Replace `YOUR_CLAUDE_MODEL` with an exact model ID available to your Console
 organization. Cargo AI does not maintain a Claude model allowlist.
 
+## Model discovery and Thinking
+
+`cargo ai models list --profile NAME` preserves any positively reported effort
+levels on the standard Messages connection. The response may omit the flags.
+A missing level does not prevent manual entry. For a direct text request,
+`--model MODEL_ID --text-thinking high` asks for the exact effort in
+`output_config.effort`. The adapter may also send model-specific companion
+fields. The provider can reject the combination. Use `--text-thinking default`
+to omit the effort even when the profile has a saved choice.
+
 ## Endpoint And Output Limit
 
 The default endpoint is `https://api.anthropic.com/v1/messages`. Anthropic's

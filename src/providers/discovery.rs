@@ -4,7 +4,10 @@ use crate::config::schema::ProfileAuthMode;
 use reqwest::{Client, Url};
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::{collections::BTreeSet, time::Duration};
+use std::{
+    collections::{btree_map::Entry, BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 pub(crate) const MAX_PAGE_BYTES: usize = 1024 * 1024;
 pub(crate) const MAX_PAGES: u32 = 20;
@@ -46,10 +49,60 @@ pub(crate) struct Connection {
 struct Model {
     id: String,
     name: Option<String>,
-    metadata: Value,
+    metadata: Metadata,
     metadata_source: &'static str,
     invocation_access: &'static str,
 }
+#[derive(Debug, Default, Serialize)]
+struct Metadata {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resource_name: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    supported_reasoning_levels: Vec<ReasoningLevel>,
+}
+#[derive(Debug, PartialEq, Serialize)]
+struct ReasoningLevel {
+    effort: &'static str,
+}
+
+#[derive(Default)]
+struct Catalog {
+    models: Vec<Model>,
+    positions: BTreeMap<String, usize>,
+}
+
+impl Catalog {
+    fn append(&mut self, models: Vec<Model>, token: &str) -> Result<(), DiscoveryError> {
+        for model in models {
+            if !token.is_empty()
+                && (model.id.contains(token)
+                    || model.name.as_ref().is_some_and(|name| name.contains(token))
+                    || model
+                        .metadata
+                        .resource_name
+                        .as_ref()
+                        .is_some_and(|name| name.contains(token)))
+            {
+                return Err(DiscoveryError::malformed());
+            }
+            match self.positions.entry(model.id.clone()) {
+                Entry::Vacant(position) => {
+                    position.insert(self.models.len());
+                    self.models.push(model);
+                }
+                Entry::Occupied(position) => {
+                    // Preserve the first row, but only suggest levels every occurrence confirms.
+                    self.models[*position.get()]
+                        .metadata
+                        .supported_reasoning_levels
+                        .retain(|level| model.metadata.supported_reasoning_levels.contains(level));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 struct Page {
     models: Vec<Model>,
     next: Option<String>,
@@ -291,7 +344,26 @@ fn optional_text(value: &Value, field: &str) -> Result<Option<String>, Discovery
         _ => Err(DiscoveryError::malformed()),
     }
 }
-fn parse_page(provider: ProviderKind, body: &[u8]) -> Result<Page, DiscoveryError> {
+fn anthropic_levels(record: &Value) -> Vec<ReasoningLevel> {
+    let effort = &record["capabilities"]["effort"];
+    if effort["supported"].as_bool() != Some(true) {
+        return Vec::new();
+    }
+    // Only documented boolean flags are evidence. Never copy provider-defined keys or prose.
+    ["low", "medium", "high", "xhigh", "max"]
+        .into_iter()
+        .filter(|&level| effort[level]["supported"].as_bool() == Some(true))
+        .map(|effort| ReasoningLevel { effort })
+        .collect()
+}
+
+fn parse_page(connection: &Connection, body: &[u8]) -> Result<Page, DiscoveryError> {
+    let provider = connection.provider;
+    let read_effort = provider == ProviderKind::Anthropic
+        && connection.auth == ProfileAuthMode::ApiKey
+        && connection.endpoint.as_str() == "https://api.anthropic.com/v1/models"
+        && Url::parse(&connection.request_endpoint)
+            .is_ok_and(|url| url.as_str() == provider.default_url());
     let value: Value = serde_json::from_slice(body).map_err(|_| DiscoveryError::malformed())?;
     let field = match provider {
         ProviderKind::Gemini | ProviderKind::Ollama => "models",
@@ -303,7 +375,8 @@ fn parse_page(provider: ProviderKind, body: &[u8]) -> Result<Page, DiscoveryErro
         .ok_or_else(DiscoveryError::malformed)?;
     let mut models = Vec::new();
     for record in records {
-        let (model_id, name, metadata) = match provider {
+        let mut metadata = Metadata::default();
+        let (model_id, name) = match provider {
             ProviderKind::Gemini => {
                 let resource = id(record, "name")?;
                 let model_id = resource
@@ -311,18 +384,16 @@ fn parse_page(provider: ProviderKind, body: &[u8]) -> Result<Page, DiscoveryErro
                     .filter(|id| !id.is_empty())
                     .ok_or_else(DiscoveryError::malformed)?
                     .to_owned();
-                (
-                    model_id,
-                    optional_text(record, "displayName")?,
-                    json!({"resource_name": resource}),
-                )
+                metadata.resource_name = Some(resource);
+                (model_id, optional_text(record, "displayName")?)
             }
-            ProviderKind::Ollama => (id(record, "name")?, None, json!({})),
-            _ => (
-                id(record, "id")?,
-                optional_text(record, "display_name")?,
-                json!({}),
-            ),
+            ProviderKind::Ollama => (id(record, "name")?, None),
+            _ => {
+                if read_effort {
+                    metadata.supported_reasoning_levels = anthropic_levels(record);
+                }
+                (id(record, "id")?, optional_text(record, "display_name")?)
+            }
         };
         models.push(Model {
             id: model_id,
@@ -430,7 +501,7 @@ async fn fetch_page(
         }
         bytes.extend_from_slice(&chunk);
     }
-    parse_page(connection.provider, &bytes)
+    parse_page(connection, &bytes)
 }
 
 pub(crate) async fn list(connection: Connection, page_limit: u32) -> Result<Value, DiscoveryError> {
@@ -466,36 +537,17 @@ async fn list_with_budget(
             DiscoveryError::new("connectivity", "Could not initialize catalog transport.")
         })?;
     let mut next: Option<String> = None;
-    let mut models = Vec::new();
+    let mut catalog = Catalog::default();
     let mut pages = 0;
     let operation = async {
         let mut seen_pages = BTreeSet::new();
-        let mut seen_models = BTreeSet::new();
         loop {
             if !seen_pages.insert(next.clone()) {
                 return Err(DiscoveryError::malformed());
             }
             let page = fetch_page(&client, &connection, next.as_deref()).await?;
             pages += 1;
-            for model in page.models {
-                if !connection.token.is_empty()
-                    && (model.id.contains(&connection.token)
-                        || model
-                            .name
-                            .as_ref()
-                            .is_some_and(|name| name.contains(&connection.token))
-                        || model
-                            .metadata
-                            .get("resource_name")
-                            .and_then(Value::as_str)
-                            .is_some_and(|name| name.contains(&connection.token)))
-                {
-                    return Err(DiscoveryError::malformed());
-                }
-                if seen_models.insert(model.id.clone()) {
-                    models.push(model);
-                }
-            }
+            catalog.append(page.models, &connection.token)?;
             next = page.next;
             if !connection.token.is_empty()
                 && next
@@ -526,12 +578,12 @@ async fn list_with_budget(
         "fetched_at": time::OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339).unwrap_or_default(),
         "source": "live", "cache": null, "complete": reason.is_none(),
         "continuation": reason.map(|reason| json!({"available":false,"reason":reason})),
-        "pages_fetched": pages, "models": models, "invocation_access": "unverified"}),
+        "pages_fetched": pages, "models": catalog.models, "invocation_access": "unverified"}),
     )
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     fn connection(provider: ProviderKind, url: String) -> Connection {
         Connection {
@@ -544,6 +596,163 @@ mod tests {
             account: None,
         }
     }
+
+    fn fixture_page(provider: ProviderKind, body: &[u8]) -> Result<Page, DiscoveryError> {
+        let mut selected = connection(provider, provider.default_url().to_owned());
+        selected.endpoint = endpoint(provider, None, selected.auth)?;
+        parse_page(&selected, body)
+    }
+
+    pub(crate) fn fixture_models(
+        provider: ProviderKind,
+        body: &Value,
+    ) -> Result<Value, DiscoveryError> {
+        let mut catalog = Catalog::default();
+        let page = fixture_page(provider, body.to_string().as_bytes())?;
+        catalog.append(page.models, "synthetic-key")?;
+        Ok(json!(catalog.models))
+    }
+
+    #[test]
+    fn discovery_anthropic_levels_follow_each_response_for_the_same_unseen_id() {
+        for (effort, expected) in [
+            (
+                json!({"supported": true, "max":{"supported":true}, "low":{"supported":true},
+                    "medium":{"supported":true}, "high":{"supported":true}, "xhigh":{"supported":true}}),
+                json!({"supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},
+                    {"effort":"high"},{"effort":"xhigh"},{"effort":"max"}]}),
+            ),
+            (
+                json!({"supported":true, "high":{"supported":true,"description":"synthetic-key"},
+                    "low":{"supported":false},"default":"high","synthetic-key":{"supported":true}}),
+                json!({"supported_reasoning_levels":[{"effort":"high"}]}),
+            ),
+            (Value::Null, json!({})),
+        ] {
+            let body = json!({"data":[{"id":"new/opaque:模型","capabilities":{"effort":effort},
+                "metadata":{"default_reasoning_level":"synthetic-key"}}],"has_more":false});
+            assert_eq!(
+                fixture_models(ProviderKind::Anthropic, &body).unwrap(),
+                json!([{"id":"new/opaque:模型","name":null,
+                "metadata":expected,"metadata_source":"provider","invocation_access":"unverified"}])
+            );
+        }
+    }
+
+    #[test]
+    fn discovery_anthropic_omits_unconfirmed_choices_without_losing_ids() {
+        for effort in [
+            json!(true),
+            json!({"supported":true}),
+            json!({"high":{"supported":true}}),
+            json!({"supported":false,"high":{"supported":true}}),
+            json!({"supported":"true","high":{"supported":true}}),
+            json!({"supported":true,"high":{"supported":"true"},"max":true,
+                "low":{"supported":1},"medium":{"supported":false},"xhigh":null}),
+        ] {
+            let body = json!({"data":[{"id":"claude-opus-4-6","capabilities":{"effort":effort}},
+                {"id":"without-flags"}],"has_more":false});
+            let page = fixture_page(ProviderKind::Anthropic, body.to_string().as_bytes()).unwrap();
+            assert_eq!(page.models.len(), 2);
+            assert!(page
+                .models
+                .iter()
+                .all(|model| json!(model.metadata) == json!({})));
+        }
+    }
+
+    #[test]
+    fn discovery_anthropic_rejects_unsafe_ids_even_with_valid_levels() {
+        for (id, valid) in [
+            ("é".repeat(2048), true),
+            ("é".repeat(2049), false),
+            ("invalid\nid".to_owned(), false),
+            (String::new(), false),
+        ] {
+            let body = json!({"data":[{"id":id,"capabilities":{"effort":{
+                "supported":true,"low":{"supported":true}
+            }}}],"has_more":false});
+            let page = fixture_page(ProviderKind::Anthropic, body.to_string().as_bytes());
+            assert_eq!(page.is_ok(), valid);
+        }
+    }
+
+    #[test]
+    fn discovery_anthropic_levels_require_the_canonical_messages_connection() {
+        let body = br#"{"data":[{"id":"a","capabilities":{"effort":{"supported":true,"high":{"supported":true}}}}],"has_more":false}"#;
+        let provider = ProviderKind::Anthropic;
+        for url in [
+            "https://api.anthropic.com/v1/models",
+            "https://api.anthropic.com/other/v1/messages",
+            "https://api.anthropic.com:8443/v1/messages",
+            "https://api.anthropic.com.example.org/v1/messages",
+        ] {
+            let mut selected = connection(provider, url.to_owned());
+            selected.endpoint = endpoint(provider, Some(url), selected.auth).unwrap();
+            let page = parse_page(&selected, body).unwrap();
+            assert_eq!(page.models[0].id, "a");
+            assert_eq!(json!(page.models[0].metadata), json!({}));
+        }
+        let selected = connection(provider, provider.default_url().to_owned());
+        assert_eq!(
+            json!(parse_page(&selected, body).unwrap().models[0].metadata),
+            json!({})
+        );
+        for other in [
+            ProviderKind::OpenAi,
+            ProviderKind::Mistral,
+            ProviderKind::Xai,
+        ] {
+            let page = fixture_page(other, body).unwrap();
+            assert_eq!(json!(page.models[0].metadata), json!({}));
+        }
+    }
+
+    #[test]
+    fn discovery_anthropic_duplicate_claims_must_agree_across_pages() {
+        let both = json!({"supported":true,"low":{"supported":true},"high":{"supported":true}});
+        let high = json!({"supported":true,"low":{"supported":false},"high":{"supported":true}});
+        let mut catalog = Catalog::default();
+        for body in [
+            json!({"data":[
+                {"id":"z","display_name":"First","capabilities":{"effort":both}},
+                {"id":"a","capabilities":{"effort":high}},
+                {"id":"a","capabilities":{"effort":{"supported":false}}},
+                {"id":"b","capabilities":{"effort":both}}
+            ],"has_more":true,"last_id":"b"}),
+            json!({"data":[
+                {"id":"z","display_name":"Later","capabilities":{"effort":high}},
+                {"id":"z","capabilities":{"effort":both}},
+                {"id":"a","capabilities":{"effort":high}},
+                {"id":"b"}
+            ],"has_more":false}),
+        ] {
+            let page = fixture_page(ProviderKind::Anthropic, body.to_string().as_bytes()).unwrap();
+            catalog.append(page.models, "synthetic-key").unwrap();
+        }
+        let models = json!(catalog.models);
+        assert_eq!(models.as_array().unwrap().len(), 3);
+        assert_eq!(models[0]["id"], "z");
+        assert_eq!(models[0]["name"], "First");
+        assert_eq!(
+            models[0]["metadata"],
+            json!({"supported_reasoning_levels":[{"effort":"high"}]})
+        );
+        assert_eq!(models[1]["id"], "a");
+        assert_eq!(models[1]["metadata"], json!({}));
+        assert_eq!(models[2]["id"], "b");
+        assert_eq!(models[2]["metadata"], json!({}));
+
+        let echo = fixture_page(
+            ProviderKind::Anthropic,
+            br#"{"data":[{"id":"z","display_name":"synthetic-key"}],"has_more":false}"#,
+        )
+        .unwrap();
+        let error = catalog.append(echo.models, "synthetic-key").unwrap_err();
+        assert_eq!(error.code, "invalid_provider_response");
+        assert!(!error.message.contains("synthetic-key"));
+    }
+
     #[test]
     fn discovery_routes_and_unsafe_urls() {
         for provider in [
@@ -589,31 +798,31 @@ mod tests {
             ProviderKind::Mistral,
             ProviderKind::Xai,
         ] {
-            let page = parse_page(
+            let page = fixture_page(
                 provider,
                 br#"{"data":[{"id":"custom/opaque:model","capabilities":{"reasoning":true}}]}"#,
             )
             .unwrap();
             assert_eq!(page.models[0].id, "custom/opaque:model");
-            assert_eq!(page.models[0].metadata, json!({}));
+            assert_eq!(json!(page.models[0].metadata), json!({}));
         }
-        let page = parse_page(
+        let page = fixture_page(
             ProviderKind::Gemini,
             br#"{"models":[{"name":"models/gemini-custom","displayName":"Custom"}]}"#,
         )
         .unwrap();
         assert_eq!(page.models[0].id, "gemini-custom");
         assert_eq!(
-            page.models[0].metadata["resource_name"],
+            json!(page.models[0].metadata)["resource_name"],
             "models/gemini-custom"
         );
-        assert!(parse_page(
+        assert!(fixture_page(
             ProviderKind::Gemini,
             br#"{"models":[{"name":"unexpected"}]}"#
         )
         .is_err());
         assert_eq!(
-            parse_page(
+            fixture_page(
                 ProviderKind::Ollama,
                 br#"{"models":[{"name":"local:latest"}]}"#
             )
@@ -622,11 +831,11 @@ mod tests {
                 .id,
             "local:latest"
         );
-        assert!(parse_page(ProviderKind::Anthropic, br#"{"data":[],"has_more":true}"#).is_err());
-        assert!(parse_page(ProviderKind::OpenAi, br#"{"data":[{"id":""}]}"#).is_err());
-        assert!(parse_page(ProviderKind::OpenAi, br#"{"error":"synthetic-key"}"#).is_err());
+        assert!(fixture_page(ProviderKind::Anthropic, br#"{"data":[],"has_more":true}"#).is_err());
+        assert!(fixture_page(ProviderKind::OpenAi, br#"{"data":[{"id":""}]}"#).is_err());
+        assert!(fixture_page(ProviderKind::OpenAi, br#"{"error":"synthetic-key"}"#).is_err());
         assert_eq!(
-            parse_page(ProviderKind::OpenAi, br#"{"data":[]}"#)
+            fixture_page(ProviderKind::OpenAi, br#"{"data":[]}"#)
                 .unwrap()
                 .models
                 .len(),

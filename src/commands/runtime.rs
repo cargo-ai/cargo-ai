@@ -9,6 +9,7 @@ use std::time::Duration;
 use crate::config::loader::{find_profile, load_config};
 use crate::config::schema::ProfileAuthMode;
 use crate::credentials::{openai_oauth, store};
+use crate::providers::thinking::{self, ThinkingSetting, ThinkingSupport};
 use crate::providers::{
     provider_error_messages, validate_provider_content_parts, validate_provider_request,
     AuthenticationPolicy, ProviderKind,
@@ -1196,6 +1197,25 @@ async fn run_with_definition_scoped(
     attribution_input: Option<crate::usage_attribution::AttributionInput>,
 ) -> bool {
     let full_run_started_at = std::time::Instant::now();
+    // Only direct run exposes this option. Other command schemas also use this runtime.
+    let text_thinking = sub_m
+        .try_get_one::<ThinkingSetting>("text_thinking")
+        .ok()
+        .flatten();
+    let has_output_schema_properties = definition.has_output_schema_properties();
+    if text_thinking.is_some()
+        && (!has_output_schema_properties
+            || super::runtime_actions::current_agent_action_depth() != 0
+            || crate::role_runtime::current().is_some())
+    {
+        let error = super::machine::Failure::new(
+            "runtime.invalid_input",
+            "--text-thinking requires a direct run with a root text request.",
+        );
+        eprintln!("x {}", error.message);
+        super::machine::record_error(error);
+        return false;
+    }
 
     // Begin: Argument assignments
     let mut server = String::new();
@@ -1386,10 +1406,27 @@ async fn run_with_definition_scoped(
                 .map(|profile| profile.name.as_str()),
             crate::execution_policy::RequestKind::Text,
             crate::execution_policy::ModelSelection::named_or_default(&model),
-            thinking.as_ref(),
+            text_thinking.or(thinking.as_ref()),
             max_output_tokens,
         ) {
             eprintln!("x {error}");
+            return false;
+        }
+    }
+
+    if let Some(selection) = text_thinking {
+        let supported = match selection {
+            ThinkingSetting::ProviderDefault => true,
+            ThinkingSetting::On | ThinkingSetting::Off => provider == ProviderKind::Ollama,
+            ThinkingSetting::Choice { .. } => provider != ProviderKind::TypeSafe,
+        };
+        if !supported {
+            let error = super::machine::Failure::new(
+                "runtime.unsupported_thinking",
+                "This provider cannot send the selected Thinking control. Use --text-thinking default or a supported control.",
+            );
+            eprintln!("x {}", error.message);
+            super::machine::record_error(error);
             return false;
         }
     }
@@ -1474,7 +1511,6 @@ async fn run_with_definition_scoped(
     let named_inputs_template = definition.named_inputs();
     let runtime_var_specs = definition.runtime_var_specs();
     let default_action_execution = definition.action_execution();
-    let has_output_schema_properties = definition.has_output_schema_properties();
     let actions = definition.actions();
     let ignore_tools = sub_m.get_flag("ignore_tools");
     let usage_agent_info =
@@ -1778,20 +1814,32 @@ async fn run_with_definition_scoped(
             return false;
         }
     };
-    let thinking_outcome = match super::runtime_actions::runtime_thinking::resolve_for_request(
-        action_provider_context.thinking.as_ref(),
-        &action_provider_context.thinking_source,
-        &action_provider_context,
-        &model,
-        crate::providers::thinking_metadata::ThinkingRequestKind::Text,
-        runtime_budget,
-    )
-    .await
-    {
-        Ok(outcome) => outcome,
-        Err(error) => {
-            eprintln!("x {error}");
-            return false;
+    // Keep the root override out of the context inherited by actions and children.
+    let thinking_outcome = if let Some(selection) = text_thinking {
+        thinking::resolve_native(
+            Some(selection),
+            "invocation",
+            ThinkingSupport::Unknown {
+                reason: "An exact text request does not query Thinking metadata.".into(),
+                evidence: None,
+            },
+        )
+    } else {
+        match super::runtime_actions::runtime_thinking::resolve_for_request(
+            action_provider_context.thinking.as_ref(),
+            &action_provider_context.thinking_source,
+            &action_provider_context,
+            &model,
+            crate::providers::thinking_metadata::ThinkingRequestKind::Text,
+            runtime_budget,
+        )
+        .await
+        {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                eprintln!("x {error}");
+                return false;
+            }
         }
     };
     super::runtime_actions::note_runtime_thinking(
@@ -1829,26 +1877,29 @@ async fn run_with_definition_scoped(
         }
     };
     let provider_started_at = std::time::Instant::now();
-    let provider_result = tokio::time::timeout(
-        remaining,
-        crate::providers::send_text_request_with_account_context(
-            provider,
-            &url,
-            crate::providers::ProviderTextRequest {
-                model: &model,
-                content_parts: &content_parts,
-                timeout_in_sec: inference_timeout_in_sec,
-                token: &token,
-                response_schema: &response_schema,
-                rubric_enabled: definition.rubric_enabled(),
-                max_output_tokens,
-                temperature,
-                thinking: thinking_outcome
-                    .provider_value(provider == crate::providers::ProviderKind::Ollama),
-            },
-            openai_account_id.as_deref(),
-        ),
-    )
+    let request = crate::providers::ProviderTextRequest {
+        model: &model,
+        content_parts: &content_parts,
+        timeout_in_sec: inference_timeout_in_sec,
+        token: &token,
+        response_schema: &response_schema,
+        rubric_enabled: definition.rubric_enabled(),
+        max_output_tokens,
+        temperature,
+        thinking: thinking_outcome
+            .provider_value(provider == crate::providers::ProviderKind::Ollama),
+    };
+    let provider_result = tokio::time::timeout(remaining, async {
+        let account = openai_account_id.as_deref();
+        if text_thinking.is_some() {
+            crate::providers::send_direct_text_request(provider, &url, request, account).await
+        } else {
+            crate::providers::send_text_request_with_account_context(
+                provider, &url, request, account,
+            )
+            .await
+        }
+    })
     .await;
     let response = match provider_result {
         Ok(Ok(response)) => {
@@ -3469,6 +3520,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn direct_text_rejects_denied_or_unrepresentable_values_before_credentials() {
+        let definition = test_runtime_definition();
+        let before = crate::execution_policy::boundary_counts();
+        for (provider, level) in [("openai", "on"), ("typesafe", "high"), ("openai", "high")] {
+            let runtime = crate::args::run::command()
+                .try_get_matches_from([
+                    "run",
+                    "agent.json",
+                    "--server",
+                    provider,
+                    "--model",
+                    "fixture",
+                    "--text-thinking",
+                    level,
+                ])
+                .unwrap();
+            let run = super::run_with_definition_in_context(&runtime, &definition, None);
+            if (provider, level) == ("openai", "high") {
+                let policy = crate::execution_policy::ExecutionPolicy::parse(&serde_json::json!({
+                    "version":1,"allowed":[{"profile":null,"request_kind":"text","model":{"kind":"named","value":"fixture"},"thinking":{"mode":"provider_default"}}],
+                    "limits":{"max_runtime_secs":60,"max_output_tokens":100,"max_agent_depth":2}
+                })).unwrap();
+                assert!(!policy.scope(run).await);
+            } else {
+                assert!(!run.await);
+            }
+            assert_eq!(crate::execution_policy::boundary_counts(), before);
+        }
+    }
+
+    #[tokio::test]
     async fn run_fails_closed_on_unknown_server() {
         let definition = test_runtime_definition();
         let cmd = matches(&[
@@ -3512,7 +3594,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod native_account_runtime_tests {
+mod isolated_runtime_tests {
     use super::*;
     use std::path::PathBuf;
 
@@ -3590,6 +3672,93 @@ mod native_account_runtime_tests {
             }
             let _ = std::fs::remove_dir_all(&self.root);
         }
+    }
+
+    #[tokio::test]
+    async fn direct_text_payload_is_independent_of_reported_levels() {
+        use crate::providers::discovery::tests::fixture_models;
+        use serde_json::json;
+
+        let _lock = crate::commands::runtime_actions::TEST_ENV_LOCK
+            .lock()
+            .unwrap();
+        let fixture = Fixture::new();
+        let mut server = mockito::Server::new_async().await;
+        let profile = format!(
+            "secret_store='file'\n[cargo_ai_metadata]\ncargo_ai_install_id='11111111-1111-4111-8111-111111111111'\n\
+             [[profile]]\nname='work'\nserver='anthropic'\nmodel='saved'\nauth_mode='api_key'\nurl='{}/v1/messages'\n",
+            server.url()
+        );
+        std::fs::write(fixture.root.join("cargo/config.toml"), &profile).unwrap();
+        let definition = crate::runtime_definition::RuntimeAgentDefinition::from_str(r#"{"agent_definition_schema_version":"2026-03-03.r1","inputs":[{"type":"text","text":"short"}],"agent_schema":{"type":"object","properties":{"status":{"type":"string"}},"required":["status"]},"actions":[]}"#).unwrap();
+        let id = "manual/Unlisted:V2";
+        let args = crate::args::run::command()
+            .try_get_matches_from([
+                "run",
+                "agent.json",
+                "--profile",
+                "work",
+                "--token",
+                "synthetic-key",
+                "--model",
+                id,
+                "--text-thinking",
+                "high",
+            ])
+            .unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let inference = server
+            .mock("POST", "/v1/messages")
+            .with_body_from_request(move |request| {
+                tx.send(request.body().unwrap().to_vec()).unwrap();
+                br#"{"content":[{"type":"text","text":"{\"status\":\"ok\"}"}]}"#.to_vec()
+            })
+            .expect(6)
+            .create_async()
+            .await;
+        let lookup = server
+            .mock("GET", "/v1/models")
+            .expect(0)
+            .create_async()
+            .await;
+        let mut first = None;
+        // Parse canonical catalog fixtures separately. Inference stays on loopback.
+        let parse = |rows| {
+            fixture_models(
+                ProviderKind::Anthropic,
+                &json!({"data":rows,"has_more":false}),
+            )
+        };
+        for scenario in ["skip", "low", "high", "id", "empty", "error"] {
+            match scenario {
+                "skip" => {}
+                "error" => assert!(parse(json!(false)).is_err()),
+                "empty" => assert_eq!(parse(json!([])).unwrap(), json!([])),
+                "id" => assert_eq!(parse(json!([{"id":id}])).unwrap()[0]["metadata"], json!({})),
+                level => {
+                    let effort = json!({"supported":true,(level):{"supported":true}});
+                    let listed =
+                        parse(json!([{"id":id,"capabilities":{"effort":effort}}])).unwrap();
+                    assert_eq!(listed[0]["id"], id);
+                    assert_eq!(
+                        listed[0]["metadata"]["supported_reasoning_levels"],
+                        json!([{"effort":level}])
+                    );
+                }
+            }
+            assert!(run_with_definition(&args, &definition).await);
+            let request: serde_json::Value =
+                serde_json::from_slice(&rx.try_recv().unwrap()).unwrap();
+            assert_eq!(request["model"], id);
+            assert_eq!(request["output_config"]["effort"], "high");
+            assert_eq!(&request, first.get_or_insert_with(|| request.clone()));
+        }
+        inference.assert_async().await;
+        lookup.assert_async().await;
+        assert_eq!(
+            std::fs::read_to_string(fixture.root.join("cargo/config.toml")).unwrap(),
+            profile
+        );
     }
 
     #[tokio::test]

@@ -627,6 +627,56 @@ fn runtime_provider_results_require_explicit_private_content_opt_in() {
 }
 
 #[test]
+fn direct_text_requires_a_root_request_and_reports_safe_input_errors() {
+    let f = Fixture::new("direct-text-guard");
+    configure(&f);
+    let definition = json!({
+        "agent_definition_schema_version":"2026-03-03.r1",
+        "inputs":[{"type":"text","name":"job","text":"fixture"}],
+        "agent_schema":{"type":"object","properties":{}},
+        "actions":[{"name":"child","logic":{"==":[1,1]},"run":[{"kind":"exec","program":"echo","args":["unused"]}]}]
+    }).to_string();
+    let base = [
+        "run",
+        "--json",
+        &definition,
+        "--model",
+        "fixture",
+        "--text-thinking",
+    ];
+    for (level, code) in [
+        ("default", "runtime.invalid_input"),
+        ("choice:invalid-private-value", "cli.invalid_input"),
+    ] {
+        let args = [base.as_slice(), &[level]].concat();
+        let output = run(&f, &args);
+        let value = response(&output);
+        assert_eq!(value["error"]["code"], code, "{value}");
+        assert!(!value.to_string().contains("invalid-private-value"));
+    }
+    let mut child: Value = serde_json::from_str(&definition).unwrap();
+    child["agent_schema"]["properties"] = json!({"answer":{"type":"string"}});
+    let output = f
+        .cargo_ai_command(&f.root)
+        .env("CARGO_AI_AGENT_ACTION_DEPTH", "1")
+        .args([
+            "run",
+            "--json",
+            &child.to_string(),
+            "--model",
+            "fixture",
+            "--text-thinking",
+            "high",
+            "--output-format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    let value = response(&output);
+    assert_eq!(value["error"]["code"], "runtime.invalid_input", "{value}");
+}
+
+#[test]
 fn capabilities_distinguish_replacement_actions_and_selected_result_delivery() {
     let f = Fixture::new("result-capabilities");
     let output = run(&f, &["capabilities"]);
@@ -649,6 +699,26 @@ fn capabilities_distinguish_replacement_actions_and_selected_result_delivery() {
         .iter()
         .find(|item| item["command"] == "run")
         .unwrap();
+    assert_eq!(run["schema_versions"], json!([1]));
+    assert_eq!(
+        run["thinking"]["flags"],
+        json!([
+            "--thinking",
+            "--thinking-provider-default",
+            "--thinking-choice"
+        ])
+    );
+    assert_eq!(
+        run["text_thinking"],
+        json!({
+            "version":1, "scope":"direct_root_text", "flag":"--text-thinking", "requires":["--model"],
+            "conflicts":["--thinking","--thinking-choice","--thinking-provider-default","--action","--role-session"],
+            "reserved":{"default":"provider_default","on":"on","off":"off"},
+            "literal_prefix":"choice:", "case_sensitive":true, "max_utf8_bytes":4096,
+            "levels":"exact_name", "toggles":["ollama"], "discovery_required":false,
+            "fallback":false, "max_provider_attempts":1
+        })
+    );
     assert_eq!(run["client_actions"]["catalog_versions"], json!([2, 3]));
     assert_eq!(run["client_actions"]["request_versions"], json!([2, 3, 4]));
     let roles = &run["native_roles"];

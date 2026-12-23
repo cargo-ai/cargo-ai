@@ -1,5 +1,7 @@
 //! Reusable process-level provider smoke coverage.
 
+#[path = "support/direct_text.rs"]
+mod direct_text;
 #[path = "support/provider_cache.rs"]
 mod provider_cache;
 #[path = "support/qualification_policy.rs"]

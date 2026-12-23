@@ -3,7 +3,7 @@ use super::{
     runtime::{
         ContentPart, ImageReference, ProviderImageResponse, ProviderTextResponse, ProviderUsage,
     },
-    ProviderError, ProviderKind,
+    ProviderError, ProviderKind, TextTransport,
 };
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use reqwest::ClientBuilder;
@@ -56,14 +56,11 @@ fn native_account_transport_endpoint(url: &str) -> String {
     normalize_chatgpt_responses_url(url)
 }
 
-fn codex_client_builder(url: &str, timeout_in_sec: u64) -> ClientBuilder {
-    let builder = ClientBuilder::new().timeout(Duration::from_secs(timeout_in_sec));
+fn codex_client_builder(url: &str, timeout_in_sec: u64, transport: TextTransport) -> ClientBuilder {
     if trusted_native_account_endpoint(url) {
-        builder
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
+        TextTransport::SingleAttempt.builder(timeout_in_sec)
     } else {
-        builder
+        transport.builder(timeout_in_sec)
     }
 }
 
@@ -380,6 +377,7 @@ fn normalize_responses_usage(payload: &serde_json::Value) -> Option<ProviderUsag
 }
 
 async fn send_chat_completions_request(
+    transport: TextTransport,
     url: &String,
     model: &String,
     content_parts: &[ContentPart],
@@ -390,10 +388,7 @@ async fn send_chat_completions_request(
     thinking: Option<&str>,
     max_output_tokens: Option<u32>,
 ) -> Result<ProviderTextResponse, ProviderError> {
-    let client = ClientBuilder::new()
-        .timeout(Duration::from_secs(timeout_in_sec))
-        .build()
-        .map_err(|error| ProviderError::from_reqwest(ProviderKind::OpenAi, error))?;
+    let client = transport.client(ProviderKind::OpenAi, timeout_in_sec)?;
 
     let message = ChatRequestMessage {
         role: "user".to_string(),
@@ -418,6 +413,7 @@ async fn send_chat_completions_request(
         .await
         .map_err(|error| ProviderError::from_reqwest(ProviderKind::OpenAi, error))?;
 
+    transport.check_redirect(ProviderKind::OpenAi, &http_resp)?;
     let response_id = http_resp
         .headers()
         .get("x-request-id")
@@ -478,6 +474,7 @@ async fn send_chat_completions_request(
 }
 
 async fn send_chatgpt_codex_responses_request(
+    transport: TextTransport,
     url: &String,
     model: &String,
     content_parts: &[ContentPart],
@@ -487,7 +484,7 @@ async fn send_chatgpt_codex_responses_request(
     account_id: Option<&str>,
     thinking: Option<&str>,
 ) -> Result<ProviderTextResponse, ProviderError> {
-    let client = codex_client_builder(url, timeout_in_sec)
+    let client = codex_client_builder(url, timeout_in_sec, transport)
         .build()
         .map_err(|error| {
             ProviderError::from_reqwest(ProviderKind::OpenAi, error)
@@ -531,6 +528,7 @@ async fn send_chatgpt_codex_responses_request(
             .redact_token(account_id.unwrap_or(""))
     })?;
 
+    transport.check_redirect(ProviderKind::OpenAi, &http_resp)?;
     if trusted_native_account_endpoint(url) && http_resp.status().is_redirection() {
         return Err(ProviderError::invalid_response(
             ProviderKind::OpenAi,
@@ -698,7 +696,7 @@ async fn send_chatgpt_codex_image_request(
     account_id: Option<&str>,
     thinking: Option<&str>,
 ) -> Result<ProviderImageResponse, ProviderError> {
-    let client = codex_client_builder(url, timeout_in_sec)
+    let client = codex_client_builder(url, timeout_in_sec, TextTransport::Standard)
         .build()
         .map_err(|error| {
             ProviderError::from_reqwest(ProviderKind::OpenAi, error)
@@ -1080,6 +1078,7 @@ pub async fn send_request(
     temperature: Option<f64>,
 ) -> Result<ProviderTextResponse, ProviderError> {
     send_request_with_account_context(
+        TextTransport::Standard,
         url,
         model,
         content_parts,
@@ -1095,6 +1094,7 @@ pub async fn send_request(
 }
 
 pub async fn send_request_with_account_context(
+    transport: TextTransport,
     url: &String,
     model: &String,
     content_parts: &[ContentPart],
@@ -1112,6 +1112,7 @@ pub async fn send_request_with_account_context(
             return Err(ProviderError::invalid_request(ProviderKind::OpenAi, "Explicit profile temperature is unsupported by the OpenAI account transport; clear it with `profile set <name> --clear-temperature`."));
         }
         send_chatgpt_codex_responses_request(
+            transport,
             url,
             model,
             content_parts,
@@ -1124,6 +1125,7 @@ pub async fn send_request_with_account_context(
         .await
     } else {
         send_chat_completions_request(
+            transport,
             url,
             model,
             content_parts,
@@ -1641,6 +1643,7 @@ mod completion_budget_tests {
                     .with_body(r#"{"id":"safe","object":"chat.completion","created":1,"model":"gpt-5.6-luna","choices":[{"index":0,"message":{"role":"assistant","content":"safe"},"finish_reason":"stop"}]}"#)
                     .create_async().await;
                 send_request_with_account_context(
+                    TextTransport::Standard,
                     &format!("{}/v1/chat/completions", server.url()),
                     &"gpt-5.6-luna".into(),
                     &[ContentPart::Text("fixture".into())],
@@ -1714,6 +1717,7 @@ mod native_account_transport_tests {
                     .with_body("data: {\"type\":\"response.output_text.done\",\"text\":\"{\\\"answer\\\":\\\"safe\\\"}\"}\n\n")
                     .create_async().await;
                 let response = send_request_with_account_context(
+                    TextTransport::Standard,
                     &"https://chatgpt.com/backend-api/codex/responses".into(),
                     &model.into(),
                     &[ContentPart::Text("review".into()), ContentPart::Image { data_url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAAXNSR0IArs4c6QAAAERlWElmTU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABAAEAAKACAAQAAAABAAAAAaADAAQAAAABAAAAAQAAAAD5Ip3+AAAADElEQVQIHWNISXcGAAJBAQ/t+dCDAAAAAElFTkSuQmCC".into() }],
@@ -1767,6 +1771,7 @@ mod native_account_transport_tests {
                     .await;
                 } else {
                     let _ = send_request_with_account_context(
+                        TextTransport::Standard,
                         &url,
                         &"selected-model".into(),
                         &[ContentPart::Text("fixture".into())],
@@ -1825,6 +1830,7 @@ mod native_account_transport_tests {
             .map(|response| String::from_utf8(response.bytes).unwrap())
         } else {
             send_request_with_account_context(
+                TextTransport::Standard,
                 &NATIVE.into(),
                 &"selected-model".into(),
                 &[ContentPart::Text("short answer".into())],
@@ -1993,6 +1999,7 @@ mod native_account_transport_tests {
                 .create_async()
                 .await;
             send_request_with_account_context(
+                TextTransport::Standard,
                 &format!("{}{path}", server.url()),
                 &"model".into(),
                 &[ContentPart::Text("short".into())],

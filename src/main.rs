@@ -103,9 +103,10 @@ async fn run() {
         }
         return;
     }
-    // Action-bound and inherited requests must precede legacy startup writers.
+    // Validate scoped requests before any legacy startup writers.
     if let Some(run) = cmd_args.subcommand_matches("run") {
         if run.get_one::<String>("action").is_some()
+            || run.contains_id("text_thinking")
             || run.get_flag("native_role_child")
             || execution_policy::inheritance_requested()
         {

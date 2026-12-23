@@ -3,11 +3,9 @@
 use super::{
     error::sanitized_http_error_body,
     runtime::{ContentPart, ProviderTextResponse, ProviderUsage},
-    ProviderError, ProviderKind,
+    ProviderError, ProviderKind, TextTransport,
 };
-use reqwest::ClientBuilder;
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
 
 #[derive(Serialize, Debug)]
 struct Request {
@@ -184,6 +182,7 @@ pub(crate) async fn send_request(
     temperature: Option<f64>,
 ) -> Result<ProviderTextResponse, ProviderError> {
     send_request_with_thinking(
+        TextTransport::Standard,
         provider,
         url,
         model,
@@ -199,6 +198,7 @@ pub(crate) async fn send_request(
 }
 
 pub(crate) async fn send_request_with_thinking(
+    transport: TextTransport,
     provider: ProviderKind,
     url: &str,
     model: &str,
@@ -222,10 +222,7 @@ pub(crate) async fn send_request_with_thinking(
         reasoning_effort: thinking.map(str::to_owned),
     };
 
-    let client = ClientBuilder::new()
-        .timeout(Duration::from_secs(timeout_in_sec))
-        .build()
-        .map_err(|error| ProviderError::from_reqwest(provider, error))?;
+    let client = transport.client(provider, timeout_in_sec)?;
     let mut request_builder = client.post(url).header("Content-Type", "application/json");
     if !token.trim().is_empty() {
         request_builder = request_builder.header("Authorization", format!("Bearer {token}"));
@@ -236,6 +233,7 @@ pub(crate) async fn send_request_with_thinking(
         .send()
         .await
         .map_err(|error| ProviderError::from_reqwest(provider, error))?;
+    transport.check_redirect(provider, &response)?;
     let response_id = response
         .headers()
         .get("x-request-id")
