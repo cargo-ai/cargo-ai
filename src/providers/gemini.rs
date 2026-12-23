@@ -1,11 +1,9 @@
 use super::{
     runtime::{ContentPart, ProviderTextResponse, ProviderUsage},
-    ProviderError, ProviderKind,
+    ProviderError, ProviderKind, TextTransport,
 };
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
-use reqwest::ClientBuilder;
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
 
 #[derive(Debug, Serialize)]
 struct Request<'a> {
@@ -264,6 +262,7 @@ pub(crate) async fn send_request(
     max_output_tokens: Option<u32>,
 ) -> Result<ProviderTextResponse, ProviderError> {
     send_request_with_thinking(
+        TextTransport::Standard,
         url,
         model,
         content_parts,
@@ -277,6 +276,7 @@ pub(crate) async fn send_request(
 }
 
 pub(crate) async fn send_request_with_thinking(
+    transport: TextTransport,
     url: &str,
     model: &str,
     content_parts: &[ContentPart],
@@ -303,10 +303,7 @@ pub(crate) async fn send_request_with_thinking(
             },
         ),
     };
-    let client = ClientBuilder::new()
-        .timeout(Duration::from_secs(timeout_in_sec))
-        .build()
-        .map_err(|error| ProviderError::from_reqwest(ProviderKind::Gemini, error))?;
+    let client = transport.client(ProviderKind::Gemini, timeout_in_sec)?;
     let response = client
         .post(url)
         .header("x-goog-api-key", token)
@@ -314,6 +311,7 @@ pub(crate) async fn send_request_with_thinking(
         .send()
         .await
         .map_err(|error| ProviderError::from_reqwest(ProviderKind::Gemini, error))?;
+    transport.check_redirect(ProviderKind::Gemini, &response)?;
     let response_id = response
         .headers()
         .get("x-request-id")

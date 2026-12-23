@@ -657,6 +657,22 @@ fn contracts() -> Vec<Value> {
     }).collect();
     values.push(json!({"command":"run","formats":["json","ndjson"],"schema_versions":[1],"private_content":"explicit_opt_in","opaque_children":"exit_status_only","thinking":{"selection":"tagged_provider_default_or_exact_choice","settings":["choice","provider_default","on","off"],"flags":["--thinking","--thinking-provider-default","--thinking-choice"],"terminal_outcomes":true,"action_definition_revision":"2026-10-01.r1"}}));
     let run = values.last_mut().expect("run contract was appended");
+    run["text_thinking"] = json!({
+        "version": 1,
+        "flag": "--text-thinking",
+        "scope": "direct_root_text",
+        "requires": ["--model"],
+        "conflicts": ["--thinking", "--thinking-choice", "--thinking-provider-default", "--action", "--role-session"],
+        "reserved": {"default":"provider_default","on":"on","off":"off"},
+        "literal_prefix": "choice:",
+        "case_sensitive": true,
+        "max_utf8_bytes": crate::args::run::MAX_TEXT_VALUE_BYTES,
+        "levels": "exact_name",
+        "toggles": ["ollama"],
+        "discovery_required": false,
+        "fallback": false,
+        "max_provider_attempts": 1
+    });
     run["client_actions"] = json!({"schema_version":2,"catalog_versions":[2,3],"request_versions":[2,3,4],"selector":"--action","request_input":"--action-request-stdin","execution_policy":"required","definition_binding":"required","client_action_correlation":true,"idempotency":false,"limits":super::client_actions::limits()});
     run["native_roles"] = json!({"definition_revision":"2026-10-08.r1","role_contract_version":1,"catalog_version":3,"request_version":4,"request_versions":[3,4],"resolution_versions":[1,2],"resolver":"actions resolve","profile_context_refresh":"profile refresh-context","binding_authorizes_execution":false,"operation_access":"unverified_until_invocation","session":{"version":1,"selector":"--role-session","input":"bounded_json_lines","output":"ndjson","first_frame":"start","controls":["revoke","cancel"],"revision_specific":true,"eof":"closes_admission_and_cancels_invocation","revocation":"admitted_work_may_settle","control_acknowledgements":"reliable_separate_from_progress_budget","frame_bytes":crate::role_session::MAX_FRAME_BYTES,"control_ack_deadline_ms":crate::role_transport::CONTROL_ACK_DEADLINE_MS,"max_control_frames":crate::role_transport::MAX_CONTROL_FRAMES,"control_frames_exclude_start":true,"control_output_failure":"closes_admission_cancels_and_requests_owned_cleanup"},"tool_protocol":2,"generated_runtime":"verified_capability_and_source_identity_required","private_records":"host_owned_outside_package_payload_and_data"});
     run["native_roles"]["selection_policy"] = json!({"version":2,"request_choices":"per_generation","role_configuration":"editable_defaults","precedence":["explicit_request","saved_role_default","provider_default"],"request_choice_patch":"role_execution.request_choices","capability_evidence":"informational","reasoning_choices":"exact_native_attempt","readiness":"structural_not_permission","metadata_in_authority_identity":false,"execution_time_thinking_discovery":false});

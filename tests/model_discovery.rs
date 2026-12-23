@@ -89,6 +89,48 @@ fn args(base: &[&'static str]) -> Vec<&'static str> {
 }
 
 #[test]
+fn discovery_catalog_v1_readers_accept_rows_with_and_without_levels() {
+    #[derive(serde::Deserialize)]
+    struct IdOnly {
+        id: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct Metadata {
+        #[serde(default)]
+        supported_reasoning_levels: Vec<Level>,
+        default_reasoning_level: Option<String>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Level {
+        effort: String,
+    }
+    let schema: Value =
+        serde_json::from_str(include_str!("../docs/schemas/model-catalog-v1.json")).unwrap();
+    let example = schema["examples"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|catalog| catalog["provider"] == "anthropic")
+        .unwrap();
+    let models = &example["models"];
+    let ids: Vec<IdOnly> = serde_json::from_value(models.clone()).unwrap();
+    assert_eq!(ids[0].id, "fixture-model");
+    assert_eq!(ids[1].id, "fixture-without-levels");
+    let first: Metadata = serde_json::from_value(models[0]["metadata"].clone()).unwrap();
+    let second: Metadata = serde_json::from_value(models[1]["metadata"].clone()).unwrap();
+    assert_eq!(
+        first
+            .supported_reasoning_levels
+            .iter()
+            .map(|level| level.effort.as_str())
+            .collect::<Vec<_>>(),
+        ["low", "high"]
+    );
+    assert!(second.supported_reasoning_levels.is_empty());
+    assert!(first.default_reasoning_level.is_none() && second.default_reasoning_level.is_none());
+}
+
+#[test]
 fn thinking_discovery_includes_exact_gemini_image_models_without_state_changes() {
     let home = Home::new();
     let before = home.snapshot();
@@ -367,13 +409,30 @@ async fn saved_discovery_is_home_scoped_read_only_and_ignores_model() {
             .mock("GET", "/api/tags")
             .match_header("authorization", format!("Bearer {token}").as_str())
             .with_status(200)
-            .with_body(r#"{"models":[{"name":"custom:exact"}]}"#)
+            .with_body(
+                serde_json::json!({"models":[{
+                    "name":"custom:exact",
+                    "capabilities":{"effort":{"supported":true,"high":{"supported":true}}},
+                    "metadata":{"supported_reasoning_levels":[{"effort":token}]},
+                    "operation_evidence":{"invocation_access":"verified"}
+                }]})
+                .to_string(),
+            )
+            .expect(1)
             .create_async()
             .await;
         let output = home.run(&args(&["models", "list", "--profile", "fixture"]), b"");
         assert!(output.status.success());
         let response = body(&output);
         assert_eq!(response["data"]["models"][0]["id"], "custom:exact");
+        let model = &response["data"]["models"][0];
+        assert_eq!(model["metadata"], serde_json::json!({}));
+        assert_eq!(model["metadata_source"], "provider");
+        assert_eq!(model["invocation_access"], "unverified");
+        assert_eq!(
+            model["operation_evidence"]["invocation_access"],
+            "unverified"
+        );
         assert_eq!(response["data"]["complete"], true);
         assert!(response["data"].get("compatibility").is_none());
         assert!(!String::from_utf8_lossy(&output.stdout).contains(token));

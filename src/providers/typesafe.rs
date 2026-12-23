@@ -3,11 +3,10 @@
 use super::{
     compatibility::validate_typesafe_settings,
     runtime::{ContentPart, ProviderTextRequest, ProviderTextResponse, ProviderUsage},
-    ProviderError, ProviderKind,
+    ProviderError, ProviderKind, TextTransport,
 };
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
-use std::time::Duration;
 
 const PROVIDER: ProviderKind = ProviderKind::TypeSafe;
 
@@ -250,6 +249,7 @@ fn http_error(status: reqwest::StatusCode) -> ProviderError {
 }
 
 pub(super) async fn send_request(
+    transport: TextTransport,
     url: &str,
     request: ProviderTextRequest<'_>,
 ) -> Result<ProviderTextResponse, ProviderError> {
@@ -258,10 +258,7 @@ pub(super) async fn send_request(
     let state = state(request.content_parts)?;
     super::validate_provider_request(PROVIDER, request.model, url, request.token)
         .map_err(|issues| incompatible("$.profile", &issues.join(" ")))?;
-    let client = reqwest::ClientBuilder::new()
-        .timeout(Duration::from_secs(request.timeout_in_sec))
-        .build()
-        .map_err(|error| ProviderError::from_reqwest(PROVIDER, error))?;
+    let client = transport.client(PROVIDER, request.timeout_in_sec)?;
     let response = client
         .post(url)
         .bearer_auth(request.token)
@@ -269,6 +266,7 @@ pub(super) async fn send_request(
         .send()
         .await
         .map_err(|error| ProviderError::from_reqwest(PROVIDER, error))?;
+    transport.check_redirect(PROVIDER, &response)?;
     let response_id = response
         .headers()
         .get("x-request-id")
@@ -507,6 +505,7 @@ mod tests {
             .match_body(Matcher::Json(json!({"model":"jev-1.13.0","state":["context","first","second"],"questions":questions(&schema,true).unwrap()})))
             .with_status(200).with_body(response().to_string()).create_async().await;
         let response = send_request(
+            TextTransport::Standard,
             &format!("{}/v1/systemone", server.url()),
             ProviderTextRequest {
                 model: "jev-1.13.0",
@@ -537,6 +536,7 @@ mod tests {
             let mock = server.mock("POST","/").with_status(status)
                 .with_body(r#"{"detail":"private-request-text Bearer test-typesafe-key","input":"private-content"}"#).create_async().await;
             let error = send_request(
+                TextTransport::Standard,
                 &server.url(),
                 ProviderTextRequest {
                     model: "jev-1.13.0",
@@ -568,6 +568,7 @@ mod tests {
             listener.local_addr().unwrap()
         );
         let error = send_request(
+            TextTransport::Standard,
             &endpoint,
             ProviderTextRequest {
                 model: "jev-1.13.0",
@@ -602,6 +603,7 @@ mod tests {
             .create_async()
             .await;
         let error = send_request(
+            TextTransport::Standard,
             &server.url(),
             ProviderTextRequest {
                 model: "jev-1.13.0",

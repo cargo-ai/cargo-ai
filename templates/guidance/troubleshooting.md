@@ -127,6 +127,12 @@ Check for:
 - expecting `url=...` to appear for the standard OpenAI API or ChatGPT account transports; custom endpoints show only their origin (scheme, host and optional port), omitting credentials, path, query and fragment
 - assuming a child inherited the same context just because the parent emitted `child: started ...`; if the child changed context, look for a later child `using:` line
 
+### Model or Thinking level missing
+
+- Confirm the connection and authentication mode. A successful empty `models list` means this connection returned no visible models. A missing level leaves support unknown. Enter the model ID directly or use `models thinking` for additional detail.
+- For a rejected key, check that provider's credentials. Use `cargo ai profile set NAME --stdin` to replace a saved key only when requested. Saved API-key discovery requires explicit file storage. A draft key can use bounded stdin. Keep secrets out of agent definitions and arguments.
+- Check [Thinking Selection](agent-definition-contract.md#thinking-selection) before using `--text-thinking`. Only choose a new value after reviewing the failure and possible effects. `runtime.unsupported_thinking` means Core cannot send that control on this route. Use `default` to omit it if that is what the user wants. Omitting the option can inherit a saved level.
+
 ### OpenAI account model discovery
 
 Check for:

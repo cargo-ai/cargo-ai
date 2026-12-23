@@ -3,11 +3,9 @@
 use super::{
     error::sanitized_http_error_body,
     runtime::{ContentPart, ProviderTextResponse, ProviderUsage},
-    ProviderError, ProviderKind,
+    ProviderError, ProviderKind, TextTransport,
 };
-use reqwest::ClientBuilder;
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
 
 #[derive(Serialize, Debug)]
 struct Request<'a> {
@@ -150,6 +148,7 @@ pub(crate) async fn send_request(
     max_output_tokens: Option<u32>,
 ) -> Result<ProviderTextResponse, ProviderError> {
     send_request_with_thinking(
+        TextTransport::Standard,
         url,
         model,
         content_parts,
@@ -163,6 +162,7 @@ pub(crate) async fn send_request(
 }
 
 pub(crate) async fn send_request_with_thinking(
+    transport: TextTransport,
     url: &str,
     model: &str,
     content_parts: &[ContentPart],
@@ -191,10 +191,7 @@ pub(crate) async fn send_request_with_thinking(
         reasoning: thinking.map(|effort| serde_json::json!({"effort":effort})),
     };
 
-    let client = ClientBuilder::new()
-        .timeout(Duration::from_secs(timeout_in_sec))
-        .build()
-        .map_err(|error| ProviderError::from_reqwest(ProviderKind::Xai, error))?;
+    let client = transport.client(ProviderKind::Xai, timeout_in_sec)?;
     let response = client
         .post(url)
         .header("Authorization", format!("Bearer {token}"))
@@ -203,6 +200,7 @@ pub(crate) async fn send_request_with_thinking(
         .send()
         .await
         .map_err(|error| ProviderError::from_reqwest(ProviderKind::Xai, error))?;
+    transport.check_redirect(ProviderKind::Xai, &response)?;
     let response_id = response
         .headers()
         .get("x-request-id")

@@ -42,7 +42,13 @@ cargo ai models list --server openai --auth openai_account
 cargo ai profile set openai-account --model MODEL_ID
 ```
 
-Use an exact ID returned by listing. Discovery performs one bounded live read
+Account listing can include Thinking levels. API-key listing can return
+IDs without enumerating Thinking levels. Absence of levels leaves support unknown.
+For either connection, use an exact model ID and optionally request a value
+with [direct text selection](../machine-interface.md#direct-text-requests).
+The selected endpoint and model determine acceptance.
+
+Account discovery performs one bounded live read
 of picker-visible models and does not infer invocation access or feature support.
 It reads the existing file-backed commercial Codex session without starting
 login, refreshing tokens or writing a cache. Missing/expired sessions, local

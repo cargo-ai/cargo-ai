@@ -295,9 +295,23 @@ If `logic` evaluates true, the action's `run` steps execute in order.
 
 ## Thinking Selection
 
+### Direct text requests
+
+When `cargo ai capabilities --output-format json` advertises `text_thinking.version` 1 in the `run` entry of `data.contracts`, supply a model ID and an optional exact Thinking value. For example, an app can pass the following argument array to `cargo-ai`.
+
+```json
+["run", "agent.json", "--profile", "work", "--model", "model-b", "--text-thinking", "high", "--output-format", "json"]
+```
+
+You can skip `models list` and `models thinking`. Suggestions belong to the selected connection, model and operation. Replace `high` with `default` to omit effort even over a saved level. Omitting the option keeps existing inheritance. Lowercase `on` and `off` request Ollama switches. Escape a literal reserved name or a name beginning with `choice:` by adding one `choice:` prefix. Other names preserve case. Use `--text-thinking=-special` for a leading dash. Each model ID and decoded choice must be nonblank and at most 4,096 UTF-8 bytes without control characters.
+
+This option requires a root text pass. It cannot be combined with other Thinking flags or action selectors. It leaves later actions, media, children and generated CLIs unchanged. Native role hosts use authorized request 4 choices. Read the terminal result and error. The selection describes the intended request, which may be refused. A failed attempt can still cost money. Core never substitutes a different level, retries or follows a redirect for this option.
+
+### Saved and ordinary settings
+
 Saved profiles and invocations accept mutually exclusive `--thinking VALUE`, `--thinking-choice VALUE` or `--thinking-provider-default`. Profile set additionally accepts `--clear-thinking`, conflicting with all three. Profile mutations are local, preserve the stored choice across model/connection changes, and require no discovery or inference. Unset thinking inherits; invocation overrides profile independently of `--model`. Explicit provider default stops inheritance and omits the request parameter. A provider's exact `none`, `off` or `default` choice is different from provider default.
 
-Query exact text-model support with `cargo ai models thinking --profile NAME --model MODEL_ID --output-format json`, or use the same draft server/auth selectors as `models list`. Support is `configurable`, `unsupported` or `unknown`, with optional descriptions/default/evidence. A model name or missing list is insufficient to infer support. A qualified supported choice is applied; unavailable choices, unsupported control and unknown applicability use provider default with an explicit explanation. Choices are opaque, case-sensitive values with no ordering or nearest-choice substitution.
+Query exact text-model support with `cargo ai models thinking --profile NAME --model MODEL_ID --output-format json`, or use the same draft server/auth selectors as `models list`. Support is `configurable`, `unsupported` or `unknown`, with optional descriptions/default/evidence. A model name or missing list is insufficient to infer support. With ordinary settings, a qualified supported choice is applied. Unavailable choices, unsupported control and unknown applicability use provider default with an explicit explanation. Choices are opaque, case-sensitive values with no ordering or nearest-choice substitution.
 
 `2026-10-01.r1`, `2026-10-03.r1` and `2026-10-06.r1` permit optional `thinking` on `agent`, `generate_image`, `generate_audio` and `transcribe_audio`. Its exact shape is `{"mode":"provider_default"}`, `{"mode":"on"}`, `{"mode":"off"}` or `{"mode":"choice","value":"high"}`. Choice `value` may instead be one existing `{"var":"runtime.thinking"}` reference. Declare referenced runtime/output strings or use an earlier available string capture. Runtime values must be nonblank strings with the same exact-choice semantics as profile and invocation settings; scalar coercion is prohibited. Missing/unknown fields and modes or invalid references remain errors. `exec`, `email_me` and `tool` reject the field.
 
@@ -736,9 +750,9 @@ Native role runtime7 uses provider reasoning metadata as suggestions, not an all
 
 The shared `--thinking on` / `--thinking off` selection recognizes only these Boolean aliases case-insensitively. Other values remain exact provider names. Use `--thinking-choice on` to request a literal named choice instead; tagged action/profile values `{"mode":"choice","value":"on"}` also remain literal. Actions use `{"mode":"on"}` or `{"mode":"off"}` in revision `2026-10-01.r1`. All forms use the same inheritance, explicit Provider default reset and fallback rules.
 
-Discovery's optional `thinking.toggle` contains qualified Boolean `values` and an optional `default`; named `choices` and `default` remain separate. Missing toggle metadata does not prove either Boolean is available. On does not imply High, and Off does not imply Low. Unsupported or unknown selections use provider default with the requested setting and reason in human/machine outcomes. Named-only adapters do not advertise independent toggles without authoritative model/endpoint evidence.
+Discovery's optional `thinking.toggle` contains qualified Boolean `values` and an optional `default`; named `choices` and `default` remain separate. Missing toggle metadata does not prove either Boolean is available. On does not imply High, and Off does not imply Low. With ordinary invocation flags, unsupported or unknown selections use provider default with the requested setting and reason in human/machine outcomes. Named-only adapters do not advertise independent toggles without authoritative model/endpoint evidence.
 
-For Ollama Boolean metadata, the existing compatible Chat request uses `reasoning_effort: "medium"` to request true and `"none"` to request false, only if that value is advertised. These wire values are not named levels on a Boolean model. `[false]` identifies a non-thinking model; missing metadata is Unknown. A named-only model still requires its exact supported name. No native route migration or hidden reasoning access is implied.
+For Ollama switches, the compatible Chat request uses `reasoning_effort: "medium"` for true and `"none"` for false. Ordinary flags require an advertised value. Direct `--text-thinking on` or `--text-thinking off` attempts that mapping without checking discovery. The model may refuse it. Named levels remain distinct from switches. Missing metadata leaves support unknown.
 
 Passive runtime declaration revision2 adds On/Off and `--thinking-choice`. Revision1 children still accept exact named/default forwarding using their original flags; they receive no Boolean override. Revision2 children use the exact-choice flag for literal names. Opaque children remain unverified. Rebuild generated applications to obtain the new behavior.
 
