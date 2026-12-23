@@ -389,10 +389,14 @@ fn parse_page(connection: &Connection, body: &[u8]) -> Result<Page, DiscoveryErr
             }
             ProviderKind::Ollama => (id(record, "name")?, None),
             _ => {
+                let model_id = id(record, "id")?;
                 if read_effort {
+                    if model_id.trim().is_empty() {
+                        return Err(DiscoveryError::malformed());
+                    }
                     metadata.supported_reasoning_levels = anthropic_levels(record);
                 }
-                (id(record, "id")?, optional_text(record, "display_name")?)
+                (model_id, optional_text(record, "display_name")?)
             }
         };
         models.push(Model {
@@ -665,15 +669,22 @@ pub(crate) mod tests {
     fn discovery_anthropic_rejects_unsafe_ids_even_with_valid_levels() {
         for (id, valid) in [
             ("é".repeat(2048), true),
+            ("  opaque/É:V2  ".to_owned(), true),
             ("é".repeat(2049), false),
             ("invalid\nid".to_owned(), false),
+            ("   ".to_owned(), false),
+            ("\u{2003}\u{00a0}".to_owned(), false),
             (String::new(), false),
         ] {
             let body = json!({"data":[{"id":id,"capabilities":{"effort":{
                 "supported":true,"low":{"supported":true}
             }}}],"has_more":false});
             let page = fixture_page(ProviderKind::Anthropic, body.to_string().as_bytes());
-            assert_eq!(page.is_ok(), valid);
+            if valid {
+                assert_eq!(page.unwrap().models[0].id, id);
+            } else {
+                assert!(matches!(page, Err(e) if e.code == "invalid_provider_response"));
+            }
         }
     }
 

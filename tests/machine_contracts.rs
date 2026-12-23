@@ -644,13 +644,23 @@ fn direct_text_requires_a_root_request_and_reports_safe_input_errors() {
         "fixture",
         "--text-thinking",
     ];
-    for (level, code) in [
-        ("default", "runtime.invalid_input"),
-        ("choice:invalid-private-value", "cli.invalid_input"),
+    let output = run(&f, &[base.as_slice(), &["default"]].concat());
+    assert_eq!(response(&output)["error"]["code"], "runtime.invalid_input");
+    for (format, code) in [
+        ("json", "cli.invalid_input"),
+        ("ndjson", "cli.unsupported_contract"),
     ] {
-        let args = [base.as_slice(), &[level]].concat();
-        let output = run(&f, &args);
+        let output = f
+            .cargo_ai_command(&f.root)
+            .args(base)
+            .args(["choice:invalid-private-value", "--output-format", format])
+            .args(["--output-schema-version", "1"])
+            .output()
+            .unwrap();
         let value = response(&output);
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(value["command"], "parse");
+        assert_eq!(value["payload_schema"], "cargo-ai.parse.v1");
         assert_eq!(value["error"]["code"], code, "{value}");
         assert!(!value.to_string().contains("invalid-private-value"));
     }

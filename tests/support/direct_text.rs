@@ -265,6 +265,21 @@ fn direct_text_rejection_keeps_exact_selection_and_fails_once() {
 }
 
 #[test]
+fn direct_text_failure_prompts_a_check_before_manual_retry() {
+    let mut server = mockito::Server::new();
+    let fixture = ollama_fixture(&server.url());
+    let (output, _) = capture_chat(
+        &mut server,
+        run(&fixture).args(["--text-thinking", "high"]),
+        503,
+    );
+    assert!(!output.status.success());
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert!(message.contains("processed or billed"), "{message}");
+    assert!(!message.contains("private-rejection-detail"));
+}
+
+#[test]
 fn direct_text_policy_checks_exact_value_instead_of_saved_high_before_contact() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();

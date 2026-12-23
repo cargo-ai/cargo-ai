@@ -1992,6 +1992,17 @@ async fn run_with_definition_scoped(
                 .first()
                 .map(|line| normalize_cli_issue(line))
                 .unwrap_or_else(|| "Issue communicating with the AI server.".to_string());
+            let recovery = if text_thinking.is_some() {
+                (
+                    "Before retrying",
+                    "Check whether the provider processed or billed the request.".to_string(),
+                )
+            } else {
+                (
+                    "Retry request",
+                    "Check connectivity or credentials, then retry the run.".to_string(),
+                )
+            };
             print_runtime_failure(
                 code,
                 summary.as_str(),
@@ -1999,10 +2010,7 @@ async fn run_with_definition_scoped(
                 &[],
                 Some("Details"),
                 &details[1..],
-                &[(
-                    "Retry request",
-                    "Check connectivity or credentials, then retry the run.".to_string(),
-                )],
+                &[recovery],
             );
             return false;
         }
